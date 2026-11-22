@@ -397,13 +397,16 @@ def import_csv():
         if not rows:
             return redirect(url_for("members.list_members"))
 
-    created = 0
-    to_notify: list[tuple[int, str]] = []
+    # Single pre-load of existing emails — avoids the per-row existence query.
+    existing_emails = set(
+        db.session.scalars(
+            db.select(User.email).where(User.email.in_([row["email"] for row in rows]))
+        ).all()
+    )
+
+    pending: list[tuple[User, str]] = []
     for row in rows:
-        existing = db.session.execute(
-            db.select(User).filter_by(email=row["email"])
-        ).scalar_one_or_none()
-        if existing:
+        if row["email"] in existing_emails:
             flash(f"« {row['email']} » ignoré (existe déjà).", "warning")
             continue
 
@@ -422,17 +425,24 @@ def import_csv():
             if row["role"] == "member"
             else list(BUREAU_DEFAULT_PERMISSIONS),
         )
-        user.set_password(temp_password)
-        db.session.add(user)
-        db.session.flush()
-        to_notify.append((user.id, temp_password))
-        created += 1
+        pending.append((user, temp_password))
+        existing_emails.add(row["email"])
 
+    # Hash passwords on a thread pool: User.set_password is pure (no session access).
+    if pending:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda p: p[0].set_password(p[1]), pending))
+
+    for user, _ in pending:
+        db.session.add(user)
     db.session.commit()
     from app.tasks.notifications import send_welcome_email_task
 
-    for uid, pwd in to_notify:
-        send_welcome_email_task.delay(uid, pwd)
+    created = len(pending)
+    for user, temp_password in pending:
+        send_welcome_email_task.delay(user.id, temp_password)
     if created:
         flash(
             f"{created} membre(s) importé(s). Un email d'accueil a été envoyé à chacun.", "success"

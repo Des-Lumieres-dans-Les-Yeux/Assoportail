@@ -1,0 +1,142 @@
+[2026-11-22 13:32:38 +0000] [16] [ERROR] Error handling request POST /members/import
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.15/site-packages/kombu/connection.py", line 535, in _reraise_as_library_errors
+    yield
+  File "/usr/local/lib/python3.15/site-packages/kombu/connection.py", line 522, in _ensure_connection
+    return retry_over_time(
+        self._connection_factory, self.recoverable_connection_errors,
+    ...<2 lines>...
+        callback, timeout=timeout
+    )
+  File "/usr/local/lib/python3.15/site-packages/kombu/utils/functional.py", line 331, in retry_over_time
+    return fun(*args, **kwargs)
+  File "/usr/local/lib/python3.15/site-packages/kombu/connection.py", line 1034, in _connection_factory
+    self._connection = self._establish_connection()
+                       ~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.15/site-packages/kombu/connection.py", line 956, in _establish_connection
+    conn = self.transport.establish_connection()
+  File "/usr/local/lib/python3.15/site-packages/kombu/transport/pyamqp.py", line 231, in establish_connection
+    conn.connect()
+    ~~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.15/site-packages/amqp/connection.py", line 327, in connect
+    self.transport.connect()
+    ~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.15/site-packages/amqp/transport.py", line 132, in connect
+    self._connect(self.host, self.port, self.connect_timeout)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/amqp/transport.py", line 187, in _connect
+    self.sock.connect(sa)
+    ~~~~~~~~~~~~~~~~~^^^^
+ConnectionRefusedError: [Errno 111] Connection refused
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.15/site-packages/gunicorn/workers/gthread.py", line 516, in handle
+    return self._keepalive_after(conn, self.handle_request(req, conn))
+                                       ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/gunicorn/workers/gthread.py", line 712, in handle_request
+    respiter = self.wsgi(environ, resp.start_response)
+  File "/usr/local/lib/python3.15/site-packages/flask/app.py", line 1536, in __call__
+    return self.wsgi_app(environ, start_response)
+           ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/app/__init__.py", line 69, in _capture_original_peer
+    return _proxy(environ, start_response)
+  File "/usr/local/lib/python3.15/site-packages/werkzeug/middleware/proxy_fix.py", line 183, in __call__
+    return self.app(environ, start_response)
+           ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/flask/app.py", line 1514, in wsgi_app
+    response = self.handle_exception(e)
+  File "/usr/local/lib/python3.15/site-packages/flask/app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+  File "/usr/local/lib/python3.15/site-packages/flask/app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+  File "/usr/local/lib/python3.15/site-packages/flask/app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "/usr/local/lib/python3.15/site-packages/flask/app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/flask_login/utils.py", line 290, in decorated_view
+    return current_app.ensure_sync(func)(*args, **kwargs)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/app/app/decorators.py", line 34, in decorated
+    return f(*args, **kwargs)
+  File "/app/app/blueprints/members/routes.py", line 444, in import_csv
+    send_welcome_email_task.delay(user.id, temp_password)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/celery/app/task.py", line 463, in delay
+    return self.apply_async(args, kwargs)
+           ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/celery/app/task.py", line 627, in apply_async
+    return app.send_task(
+           ~~~~~~~~~~~~~^
+        self.name, args, kwargs, task_id=task_id, producer=producer,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        **options
+        ^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.15/site-packages/celery/app/base.py", line 969, in send_task
+    amqp.send_task_message(P, name, message, **options)
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/celery/app/amqp.py", line 559, in send_task_message
+    ret = producer.publish(
+        body,
+    ...<8 lines>...
+        **properties
+    )
+  File "/usr/local/lib/python3.15/site-packages/kombu/messaging.py", line 352, in publish
+    return _publish(
+        body, priority, content_type, content_encoding,
+        headers, properties, routing_key, mandatory, immediate,
+        exchange_name, declare, timeout, confirm_timeout, retry, retry_policy
+    )
+  File "/usr/local/lib/python3.15/site-packages/kombu/connection.py", line 632, in _ensured
+    return fun(*args, **kwargs)
+  File "/usr/local/lib/python3.15/site-packages/kombu/messaging.py", line 362, in _publish
+    channel = self.channel
+              ^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/kombu/messaging.py", line 392, in _get_channel
+    channel = self._channel = channel()
+                              ~~~~~~~^^
+  File "/usr/local/lib/python3.15/site-packages/kombu/utils/functional.py", line 35, in __call__
+    value = self.__value__ = self.__contract__()
+                             ~~~~~~~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.15/site-packages/kombu/messaging.py", line 408, in <lambda>
+    channel = ChannelPromise(lambda: connection.default_channel)
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/kombu/connection.py", line 1053, in default_channel
+    self._ensure_connection(**conn_opts)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/kombu/connection.py", line 521, in _ensure_connection
+    with ctx():
+         ~~~^^
+  File "/usr/local/lib/python3.15/contextlib.py", line 224, in __exit__
+    self.gen.throw(value)
+    ~~~~~~~~~~~~~~^^^^^^^
+  File "/usr/local/lib/python3.15/site-packages/kombu/connection.py", line 539, in _reraise_as_library_errors
+    raise ConnectionError(str(exc)) from exc
+kombu.exceptions.OperationalError: [Errno 111] Connection refused
+172.24.0.1 - - [22/Nov/2026:13:32:38 +0000] "POST /members/import HTTP/1.1" 500 0 "-" "-"
+127.0.0.1 - - [22/Nov/2026:13:32:39 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+172.24.0.1 - - [22/Nov/2026:13:32:40 +0000] "GET /sw.js HTTP/1.1" 200 0 "http://localhost:15437/sw.js" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36"
+127.0.0.1 - - [22/Nov/2026:13:32:44 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:32:49 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:32:54 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:32:59 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:05 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:10 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:15 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:20 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:25 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:31 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:36 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:41 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:46 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:51 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:33:57 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:34:02 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:34:07 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:34:12 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib/3.15"
+127.0.0.1 - - [22/Nov/2026:13:34:17 +0000] "GET /health HTTP/1.1" 200 58 "-" "Python-urllib

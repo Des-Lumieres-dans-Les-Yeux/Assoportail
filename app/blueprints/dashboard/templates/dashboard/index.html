@@ -41,7 +41,7 @@
   <ul class="mb-0 mt-1">
     {% for m in expiring_memberships %}
     <li>
-      <a href="{{ url_for('members.detail', member_id=m.user_id) }}" class="alert-link">
+      <a href="{{ url_for('members.detail', user_id=m.user_id) }}" class="alert-link">
         {{ m.user.full_name }}
       </a>
       — expire le {{ m.expires_at.strftime('%d/%m/%Y') }}

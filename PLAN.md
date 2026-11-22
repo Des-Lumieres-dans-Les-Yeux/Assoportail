@@ -575,7 +575,7 @@ services:
     depends_on: [redis]
 
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     env_file: .env
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -599,7 +599,7 @@ volumes:
 # Only infrastructure services — app, worker, beat run natively
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     ports:
       - "5432:5432"
     environment:

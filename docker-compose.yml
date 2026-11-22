@@ -94,7 +94,7 @@ services:
     restart: unless-stopped
 
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     env_file: .env
     volumes:
       - pgdata:/var/lib/postgresql/data

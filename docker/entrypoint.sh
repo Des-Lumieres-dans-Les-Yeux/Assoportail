@@ -9,6 +9,7 @@ flask seed-admin
 exec gunicorn wsgi:app \
     --bind 0.0.0.0:8000 \
     --workers "${GUNICORN_WORKERS:-4}" \
+    --threads "${GUNICORN_THREADS:-4}" \
     --timeout 180 \
     --max-requests 1000 \
     --max-requests-jitter 50 \

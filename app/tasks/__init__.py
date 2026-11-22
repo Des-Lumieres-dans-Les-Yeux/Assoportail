@@ -82,6 +82,10 @@ def make_celery() -> Celery:
     }
     celery_app.conf.timezone = "UTC"
     celery_app.conf.broker_connection_retry_on_startup = True
+    # gthread (web) : les requêtes tournent hors du thread principal où l'app
+    # a été créée — sans set_default, un @shared_task résout le placeholder
+    # Celery par défaut (amqp://localhost:5672) au lieu du broker configuré.
+    celery_app.set_default()
     return celery_app
 
 
