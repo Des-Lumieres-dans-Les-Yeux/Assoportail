@@ -12,9 +12,17 @@
   {% endif %}
 </div>
 
-{# Status filter + upcoming toggle #}
+{# Instant search (filters the rows on screen as you type; Enter searches every page) + status filter + upcoming toggle #}
 <form id="events-filter-form" method="get" action="{{ url_for('events.list_events') }}"
       class="mb-3 d-flex flex-wrap gap-2 align-items-center">
+  <div class="input-group input-group-sm" style="max-width: 18rem;">
+    <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+    <input type="search" name="q" value="{{ q }}" class="form-control"
+           placeholder="Rechercher un événement…" aria-label="Rechercher un événement"
+           title="Le filtre s'applique en direct ; Entrée lance la recherche dans tous les événements"
+           autocomplete="off" maxlength="100"
+           data-list-filter="events-list" data-list-filter-empty="events-list-empty">
+  </div>
   <select name="status" class="form-select form-select-sm" style="max-width: 14rem;"
           aria-label="Filtrer par statut"
           data-auto-submit="events-filter-form">
@@ -31,7 +39,7 @@
            data-auto-submit="events-filter-form">
     <label class="form-check-label small" for="upcoming-toggle">À venir uniquement</label>
   </div>
-  {% if status or upcoming %}
+  {% if status or upcoming or q %}
   <a href="{{ url_for('events.list_events') }}" class="btn btn-outline-secondary btn-sm">
     <i class="bi bi-x-lg me-1" aria-hidden="true"></i>Réinitialiser
   </a>
@@ -39,7 +47,7 @@
 </form>
 
 {% if events %}
-<ul class="list-group list-group-flush border rounded" aria-label="Liste des événements">
+<ul id="events-list" class="list-group list-group-flush border rounded" aria-label="Liste des événements">
   {% for event in events %}
   <li class="list-group-item">
     <div class="d-flex justify-content-between align-items-start">
@@ -99,9 +107,10 @@
   </li>
   {% endfor %}
 </ul>
+<p id="events-list-empty" class="text-muted empty-state" style="display: none;">Aucun événement ne correspond à cette recherche.</p>
 <p class="text-muted mt-2">
   <small>
-    {% if status or upcoming %}
+    {% if status or upcoming or q %}
       {{ pagination.total }} événement{{ 's' if pagination.total != 1 }} trouvé{{ 's' if pagination.total != 1 }}
     {% else %}
       {{ pagination.total }} événement{{ 's' if pagination.total != 1 }}
@@ -109,11 +118,11 @@
   </small>
 </p>
 {% set endpoint = 'events.list_events' %}
-{% set kwargs = {'status': status, 'upcoming': upcoming} %}
+{% set kwargs = {'status': status, 'upcoming': upcoming, 'q': q} %}
 {% include "components/pagination.html" %}
 {% else %}
 <p class="text-muted empty-state">
-  {% if status or upcoming %}Aucun événement ne correspond à ces critères.{% else %}Aucun événement.{% endif %}
+  {% if status or upcoming or q %}Aucun événement ne correspond à ces critères.{% else %}Aucun événement.{% endif %}
 </p>
 {% endif %}
 {% endblock %}

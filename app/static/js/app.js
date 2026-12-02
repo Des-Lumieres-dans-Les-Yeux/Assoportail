@@ -222,6 +222,37 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 // ---------------------------------------------------------------------------
+// Instant list filter — input[data-list-filter="listId"] hides the non-matching
+// direct children of #listId as you type (case- and accent-insensitive).
+// Optional data-list-filter-empty="id": element shown when nothing matches.
+// It only filters what is on screen; pressing Enter submits the surrounding form,
+// so a server-side search can cover every page.
+// ---------------------------------------------------------------------------
+document.addEventListener('DOMContentLoaded', function () {
+  function norm(s) {
+    return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+  document.querySelectorAll('[data-list-filter]').forEach(function (input) {
+    var list = document.getElementById(input.dataset.listFilter);
+    if (!list) return;
+    var empty = input.dataset.listFilterEmpty
+      ? document.getElementById(input.dataset.listFilterEmpty) : null;
+    function apply() {
+      var q = norm(input.value).trim();
+      var shown = 0;
+      Array.prototype.forEach.call(list.children, function (item) {
+        var match = !q || norm(item.textContent).indexOf(q) !== -1;
+        item.style.display = match ? '' : 'none';
+        if (match) shown += 1;
+      });
+      if (empty) empty.style.display = (q && shown === 0) ? '' : 'none';
+    }
+    input.addEventListener('input', apply);
+    apply();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Extra dates widget — [data-extra-dates-widget]
 // Manages a pick-list of non-consecutive event dates (YYYY-MM-DD).
 // Initial values are read from data-existing-dates (JSON array).

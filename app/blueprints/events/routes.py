@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from flask import Response, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from sqlalchemy import or_
 from sqlalchemy.orm import selectinload
 from werkzeug.exceptions import RequestEntityTooLarge
 
@@ -55,8 +56,9 @@ _UPLOAD_ENVELOPE_BYTES = 1024 * 1024
 @bp.route("/")
 @login_required
 def list_events():
-    """Render events with optional status filter and upcoming-only toggle (on by default)."""
+    """Render events: status filter, upcoming-only toggle (default on), text search."""
     status = request.args.get("status", "").strip()
+    q = request.args.get("q", "").strip()[:100]
     # Default 'upcoming' to '1' if not explicitly provided in the query string
     # When checkbox is unchecked, we get ['0']. When checked, we get ['0', '1'].
     upcoming_args = request.args.getlist("upcoming")
@@ -78,6 +80,16 @@ def list_events():
     if status and status in {s.value for s in EventStatus}:
         stmt = stmt.where(Event.status == status)
 
+    if q:
+        # Case-insensitive substring match on title or location; LIKE wildcards typed by
+        # the user (% and _) are escaped so they match literally.
+        stmt = stmt.where(
+            or_(
+                Event.title.icontains(q, autoescape=True),
+                Event.location.icontains(q, autoescape=True),
+            )
+        )
+
     if upcoming == "1":
         # Include events that haven't happened yet OR happened within the last 3 days
         three_days_ago = datetime.now(UTC) - timedelta(days=3)
@@ -90,6 +102,7 @@ def list_events():
         events=pagination.items,
         pagination=pagination,
         status=status,
+        q=q,
         upcoming=upcoming,
         EventStatus=EventStatus,
     )

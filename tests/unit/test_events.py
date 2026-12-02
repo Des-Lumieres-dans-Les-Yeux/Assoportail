@@ -23,13 +23,14 @@ def _make_event(
     *,
     title: str = "Journée d'installation",
     status: str = "planned",
+    location: str = "Centre de Reims",
 ) -> int:
     with app.app_context():
         event = Event(
             title=title,
             status=status,
             event_date=datetime(2026, 5, 10, 9, 0, tzinfo=UTC),
-            location="Centre de Reims",
+            location=location,
             created_by_id=creator_id,
         )
         _db.session.add(event)
@@ -55,6 +56,76 @@ class TestEventAccess:
     def test_member_cannot_create(self, auth_client: FlaskClient) -> None:
         response = auth_client.get("/events/new")
         assert response.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Search on the list page
+# ---------------------------------------------------------------------------
+
+
+class TestEventListSearch:
+    """``?q=`` filters by title/location; the search box is rendered with its JS hook."""
+
+    def test_search_box_and_list_hooks_rendered(
+        self, app: Flask, auth_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        _make_event(app, bureau_user.id, title="Atelier couture")
+
+        data = auth_client.get("/events/?upcoming=0").data.decode()
+        assert 'name="q"' in data
+        assert 'data-list-filter="events-list"' in data
+        assert 'id="events-list"' in data
+        assert 'id="events-list-empty"' in data
+
+    def test_q_filters_on_title_case_insensitive(
+        self, app: Flask, auth_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        _make_event(app, bureau_user.id, title="Atelier couture", location="Metz")
+        _make_event(app, bureau_user.id, title="Fête du court-métrage", location="Nancy")
+
+        data = auth_client.get("/events/?upcoming=0&q=COUTURE").data.decode()
+        assert "Atelier couture" in data
+        assert "Fête du court-métrage" not in data
+
+    def test_q_filters_on_location(
+        self, app: Flask, auth_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        _make_event(app, bureau_user.id, title="Atelier couture", location="Metz")
+        _make_event(app, bureau_user.id, title="Fête du court-métrage", location="Nancy")
+
+        data = auth_client.get("/events/?upcoming=0&q=nancy").data.decode()
+        assert "Fête du court-métrage" in data
+        assert "Atelier couture" not in data
+
+    def test_q_wildcards_are_literal(
+        self, app: Flask, auth_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        """A lone '%' or '_' must not behave as a LIKE wildcard matching everything."""
+        _make_event(app, bureau_user.id, title="Atelier couture", location="Metz")
+
+        for wildcard in ("%", "_"):
+            data = auth_client.get(f"/events/?upcoming=0&q={wildcard}").data.decode()
+            assert "Atelier couture" not in data
+
+    def test_q_without_match_shows_empty_state(
+        self, app: Flask, auth_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        _make_event(app, bureau_user.id, title="Atelier couture")
+
+        data = auth_client.get("/events/?upcoming=0&q=zzzz").data.decode()
+        assert "Aucun événement ne correspond à ces critères." in data
+
+    def test_q_is_kept_in_pagination_links_and_input(
+        self, app: Flask, auth_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        for i in range(21):  # page size is 20
+            _make_event(app, bureau_user.id, title=f"Match {i:02d}")
+        _make_event(app, bureau_user.id, title="Autre chose")
+
+        data = auth_client.get("/events/?upcoming=0&q=Match").data.decode()
+        assert 'value="Match"' in data
+        assert "Autre chose" not in data
+        assert "q=Match" in data  # next-page link keeps the search term
 
 
 # ---------------------------------------------------------------------------
