@@ -384,7 +384,7 @@ La suite de tests utilise une vraie base PostgreSQL. Définir `TEST_DATABASE_URL
 
 ## Contribuer
 
-Les retours, issues et pull requests sont les bienvenus. Pour proposer une modification : ouvrir une issue ou une pull request en décrivant le besoin, faire passer `ruff check .`, `ruff format --check .` et `pytest` (qui requiert une base PostgreSQL, voir ci-dessus), et respecter les conventions ci-dessus. Pour signaler un problème de sécurité, évitez d'en détailler l'exploitation dans une issue publique.
+Les retours, issues et pull requests sont les bienvenus. Pour proposer une modification : ouvrir une issue ou une pull request en décrivant le besoin, faire passer `ruff check .`, `ruff format --check .` et `pytest` (qui requiert une base PostgreSQL, voir ci-dessus), et respecter les conventions ci-dessus.
 
 ## Structure du projet
 
