@@ -172,7 +172,8 @@ def index():
         from app.models.email import GmailToken, InboundEmail
         from app.models.member import Membership
 
-        # Memberships expiring in the next 30 days (not already expired)
+        # Memberships expiring in the next 30 days (not already expired, and not
+        # already renewed by a later membership)
         today = date.today()
         in_30_days = today + timedelta(days=30)
         expiring_memberships = db.session.scalars(
@@ -182,6 +183,7 @@ def index():
                 Membership.expires_at > today,
                 Membership.expires_at <= in_30_days,
                 Membership.is_pending.is_(False),
+                Membership.not_superseded(),
             )
             .order_by(Membership.expires_at)
         ).all()

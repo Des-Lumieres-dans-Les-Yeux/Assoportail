@@ -18,9 +18,10 @@ from sqlalchemy import (
     String,
     Text,
     case,
+    exists,
 )
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, aliased, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.extensions import db
@@ -115,6 +116,23 @@ class Membership(db.Model):
             (cls.is_pending.is_(True), MembershipStatus.PENDING.value),
             (cls.expires_at > today, MembershipStatus.ACTIVE.value),
             else_=MembershipStatus.EXPIRED.value,
+        )
+
+    @classmethod
+    def not_superseded(cls):
+        """SQL filter keeping only memberships the member has not renewed.
+
+        A renewal is recorded as a *new* row; the previous row stays as is.
+        A membership is superseded when the same member has another
+        confirmed (non-pending) membership that expires later. Expiry
+        alerts and reminders must ignore superseded rows, otherwise members
+        who already renewed are still flagged as about to expire.
+        """
+        later = aliased(cls)
+        return ~exists().where(
+            later.user_id == cls.user_id,
+            later.is_pending.is_(False),
+            later.expires_at > cls.expires_at,
         )
 
     def __repr__(self) -> str:

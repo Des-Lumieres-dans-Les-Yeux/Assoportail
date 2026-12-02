@@ -35,6 +35,8 @@ def check_membership_expiry() -> None:
             .where(
                 Membership.expires_at == target_date,
                 Membership.is_pending.is_(False),
+                # Skip members who already renewed (a later membership exists).
+                Membership.not_superseded(),
             )
         ).all()
 
