@@ -77,11 +77,14 @@ cp .env.example .env
 
 ```bash
 python -c "
-from pywebpush import Vapid
+from py_vapid import Vapid
+from py_vapid.utils import b64urlencode
+from cryptography.hazmat.primitives import serialization as s
 v = Vapid()
 v.generate_keys()
-print('VAPID_PUBLIC_KEY =', v.public_key)
-print('VAPID_PRIVATE_KEY_PEM =', v.private_key)
+pub = v.public_key.public_bytes(s.Encoding.X962, s.PublicFormat.UncompressedPoint)
+print('VAPID_PUBLIC_KEY =', b64urlencode(pub))
+print('VAPID_PRIVATE_KEY_PEM =', v.private_pem().decode().strip().replace(chr(10), chr(92) + 'n'))
 "
 ```
 

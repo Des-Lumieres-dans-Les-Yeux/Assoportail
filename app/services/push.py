@@ -4,10 +4,30 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import TYPE_CHECKING
 
 from flask import current_app
 
+if TYPE_CHECKING:
+    from py_vapid import Vapid
+
 logger = logging.getLogger(__name__)
+
+
+def _load_vapid_key(raw: str) -> Vapid | str:
+    """Turn the configured private key into a value accepted by ``pywebpush.webpush``.
+
+    ``webpush`` only understands base64url raw/DER keys when given a string; a PEM string
+    makes it fail with "ASN.1 parsing error". The setting is named ``VAPID_PRIVATE_KEY_PEM``,
+    so PEM is loaded explicitly; any other string is passed through unchanged.
+    """
+    # Restore literal newlines if the PEM was stored with escaped \n in the env var
+    key = raw.replace("\\n", "\n").strip()
+    if key.startswith("-----BEGIN"):
+        from py_vapid import Vapid
+
+        return Vapid.from_pem(key.encode())
+    return key
 
 
 def send_push_notification(
@@ -39,14 +59,20 @@ def send_push_notification(
         logger.debug("Push notifications disabled: VAPID keys not configured")
         return
 
-    # Restore literal newlines if the PEM was stored with escaped \n in the env var
-    private_key_pem = private_key_pem.replace("\\n", "\n")
-
     subscriptions = db.session.scalars(
         db.select(PushSubscription).where(PushSubscription.user_id.in_(user_ids))
     ).all()
 
     if not subscriptions:
+        return
+
+    try:
+        vapid_key = _load_vapid_key(private_key_pem)
+    except Exception:
+        # Misconfiguration: say it once instead of one traceback per subscription.
+        logger.exception(
+            "VAPID_PRIVATE_KEY_PEM is not a valid VAPID key; push notifications skipped"
+        )
         return
 
     payload = json.dumps({"title": title, "body": body, "url": url})
@@ -60,7 +86,7 @@ def send_push_notification(
                     "keys": {"p256dh": sub.p256dh, "auth": sub.auth},
                 },
                 data=payload,
-                vapid_private_key=private_key_pem,
+                vapid_private_key=vapid_key,
                 vapid_claims={"sub": f"mailto:{claims_email}"},
                 # Bounded delivery: an endpoint that never answers must not
                 # stall the fan-out (and the request/worker behind it).
