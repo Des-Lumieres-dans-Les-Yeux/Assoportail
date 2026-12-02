@@ -74,7 +74,8 @@ SELECT format('SELECT %L, count(*) FROM %I.%I', 'rows.' || schemaname || '.' || 
 FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') \gexec
 SELECT 'seq.' || schemaname || '.' || sequencename, coalesce(last_value, 0) FROM pg_sequences;
 SELECT 'meta.indexes', count(*) FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema');
-SELECT 'meta.constraints', count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema');
+-- contype 'n' (NOT NULL) n'est stocké dans pg_constraint qu'à partir de PG18 : à exclure pour comparer 17 et 19.
+SELECT 'meta.constraints', count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND c.contype <> 'n';
 SQL
 }
 
