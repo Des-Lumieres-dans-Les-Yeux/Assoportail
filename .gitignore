@@ -35,6 +35,5 @@ portal_backup_*.tar.gz
 export-gagner-un-flipper-neuf-et-offrez-en-un-pour-soutenir-les-malades-2026-des-lumieres-dans-les-yeux-05_03_2026-09_06_2026.csv
 instance/tombola_lookup.json
 
-# Migration PG (scripts/migrate_pg17_to_pg19.sh) : dumps complets de la base, ne jamais committer
+# Dumps complets de la base (migrations PostgreSQL) : ne jamais committer
 backups/
-docker-compose.yml.pg17.bak

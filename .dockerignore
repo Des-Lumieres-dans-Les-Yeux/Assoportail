@@ -22,6 +22,5 @@ requirements-dev.txt
 docker-compose.yml
 docker-compose.dev.yml
 
-# Dumps de la base et sauvegardes de migration : jamais dans l'image
+# Dumps complets de la base (migrations PostgreSQL) : jamais dans l'image
 backups/
-docker-compose.yml.pg17.bak

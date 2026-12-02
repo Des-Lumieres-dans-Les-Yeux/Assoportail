@@ -37,7 +37,7 @@ Portail de gestion associative complet, développé avec Flask. Conçu pour les 
 ## Stack technique
 
 - **Python 3.13**, Flask 3.1, SQLAlchemy 2.0, Alembic
-- **PostgreSQL 17**, Redis 7, Celery 5 (tâches asynchrones + scheduler)
+- **PostgreSQL 19**, Redis 7, Celery 5 (tâches asynchrones + scheduler)
 - **Gunicorn** derrière Docker ; WeasyPrint pour la génération PDF
 - **Bootstrap 5**, templates Jinja2, JS vanilla (compatible CSP, aucun handler inline)
 - Tests : pytest + client de test Flask (PostgreSQL uniquement, pas de mocks)
@@ -99,6 +99,25 @@ Le premier démarrage applique les migrations automatiquement. Le compte adminis
 ### 4. Ouvrir l'application
 
 Accéder à `http://localhost:${APP_PORT}` (port par défaut : `8000`). `APP_BIND_ADDRESS` (défaut `0.0.0.0`) choisit l'interface d'écoute : mettre `127.0.0.1` si le reverse proxy est sur la même machine.
+
+## Mise à niveau majeure de PostgreSQL
+
+Une image `postgres` ne relit pas les données d'une autre version majeure, et à partir de
+la 18 le volume se monte sur `/var/lib/postgresql` (et non plus `/data`). Il faut donc
+dumper puis restaurer dans un volume neuf, jamais seulement changer le tag :
+
+1. `docker compose stop app worker beat`, puis `pg_dump -Fc` depuis l'ancienne base
+   (`docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > db.dump`).
+2. `docker compose stop db`, changer l'image et le montage dans `docker-compose.yml`,
+   avec un **nouveau nom de volume** (l'ancien reste intact pour le retour arrière).
+3. `docker compose up -d db`, attendre que le vrai serveur écoute, puis
+   `pg_restore --no-owner --no-acl --single-transaction -U … -d …` < `db.dump`.
+4. Comparer avant/après (lignes par table, valeurs des séquences, index ; les contraintes
+   `NOT NULL` ne comptent dans `pg_constraint` qu'à partir de PG 18), puis
+   `vacuumdb --analyze-only`, et `docker compose up -d`.
+
+La migration 17 → 19 a été faite avec un script automatisant ces étapes (commits `5cc7d51`
+et `164312c`, retiré ensuite). `backups/` est ignoré par git et par Docker : ne jamais l'y mettre.
 
 ## Variables d'environnement
 

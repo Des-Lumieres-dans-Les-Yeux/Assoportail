@@ -578,7 +578,7 @@ services:
     image: postgres:19-alpine
     env_file: .env
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
 
   redis:
     image: redis:7-alpine
@@ -607,7 +607,7 @@ services:
       POSTGRES_PASSWORD: devpassword
       POSTGRES_DB: assoportail_dev
     volumes:
-      - pgdata_dev:/var/lib/postgresql/data
+      - pgdata_dev:/var/lib/postgresql
 
   redis:
     image: redis:7-alpine

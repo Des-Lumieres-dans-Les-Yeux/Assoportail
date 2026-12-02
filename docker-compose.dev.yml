@@ -8,7 +8,7 @@
 
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: assoportail
       POSTGRES_PASSWORD: devpassword
@@ -18,7 +18,7 @@ services:
       # (unauthenticated in dev; the app connects via the host interface).
       - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
-      - pgdata_dev:/var/lib/postgresql/data
+      - pgdata19_dev:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U assoportail -d assoportail_dev"]
       interval: 5s
@@ -32,4 +32,4 @@ services:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
 
 volumes:
-  pgdata_dev:
+  pgdata19_dev:
