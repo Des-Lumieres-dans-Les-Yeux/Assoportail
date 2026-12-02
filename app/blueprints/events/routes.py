@@ -6,6 +6,7 @@ from decimal import Decimal
 from flask import Response, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.orm import selectinload
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from app.blueprints.events import bp
 from app.blueprints.events.forms import (
@@ -42,6 +43,9 @@ from app.models.machine import Machine
 from app.models.task import Task, TaskSource, TaskStatus
 from app.models.treasury import Transaction, TransactionSource, TransactionType
 from app.models.user import User
+
+# Multipart framing/overhead allowed on top of the file size cap for public uploads.
+_UPLOAD_ENVELOPE_BYTES = 1024 * 1024
 
 # ---------------------------------------------------------------------------
 # Event list
@@ -1614,7 +1618,19 @@ def volunteer_upload_media(personal_token: str):
 
     event = db.session.get(Event, volunteer.event_id)
     back = url_for("events.volunteer_portal", personal_token=personal_token)
-    file = request.files.get("file")
+
+    max_video = current_app.config["MAX_UPLOAD_VOLUNTEER_VIDEO"]
+    max_photo = current_app.config["MAX_UPLOAD_PHOTO"]
+    # Cap the request body for this public route *before* the multipart body is
+    # parsed: the global MAX_CONTENT_LENGTH (1 GB, for tombola videos) must not
+    # apply here, or anyone holding a portal link could push 1 GB through it.
+    request.max_content_length = max(max_video, max_photo) + _UPLOAD_ENVELOPE_BYTES
+    try:
+        file = request.files.get("file")
+    except RequestEntityTooLarge:
+        limit_mb = max(max_video, max_photo) // (1024 * 1024)
+        flash(f"Le fichier dépasse la limite de {limit_mb} Mo.", "danger")
+        return redirect(back)
     if not file or not file.filename:
         flash("Aucun fichier sélectionné.", "warning")
         return redirect(back)
@@ -1630,8 +1646,8 @@ def volunteer_upload_media(personal_token: str):
         flash("Seuls les photos et vidéos sont autorisés.", "danger")
         return redirect(back)
 
-    data = file.read()
-    max_size = 50 * 1024 * 1024 if ext in (".mp4", ".webm") else 10 * 1024 * 1024
+    max_size = max_video if ext in (".mp4", ".webm") else max_photo
+    data = file.read(max_size + 1)  # bounded read: never buffer more than the cap
     if len(data) > max_size:
         flash(f"Le fichier dépasse la limite de {max_size // (1024 * 1024)} Mo.", "danger")
         return redirect(back)

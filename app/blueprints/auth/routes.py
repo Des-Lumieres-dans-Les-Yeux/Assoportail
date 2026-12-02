@@ -15,6 +15,7 @@ from app.blueprints.auth.forms import ChangePasswordForm, CreateUserForm, LoginF
 from app.decorators import bureau_required
 from app.extensions import db, limiter
 from app.models.user import TotpSecretError, User, UserRole
+from app.security import safe_local_path
 
 logger = logging.getLogger(__name__)
 
@@ -127,9 +128,7 @@ def login():
         if user.must_change_password:
             return redirect(url_for("auth.change_password"))
 
-        next_page = request.args.get("next")
-        if next_page and (not next_page.startswith("/") or next_page.startswith("//")):
-            next_page = None
+        next_page = safe_local_path(request.args.get("next"))
 
         return redirect(next_page or url_for("dashboard.index"))
 

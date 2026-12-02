@@ -106,9 +106,14 @@
     </div>
   </div>
   <div class="card-body bg-light p-0">
-    <div class="bg-white m-3 p-4 border shadow-sm mx-auto" style="max-width: 800px; min-height: 400px;">
-      {{ body | safe }}
-    </div>
+    {# Campaign HTML is bureau-authored: render it in a sandboxed iframe (no scripts,
+       no same-origin access) rather than injecting it into the portal page. #}
+    <iframe title="Aperçu de l'email"
+            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            referrerpolicy="no-referrer"
+            srcdoc="{{ body | string | forceescape }}"
+            class="bg-white d-block border shadow-sm mx-auto my-3"
+            style="width: 100%; max-width: 800px; height: 70vh; min-height: 400px;"></iframe>
   </div>
 </div>
 

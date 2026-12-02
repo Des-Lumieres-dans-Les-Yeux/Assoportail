@@ -41,6 +41,12 @@ class Config:
     MAILING_BATCH_SIZE: int = int(os.environ.get("MAILING_BATCH_SIZE", 10))
     MAX_UPLOAD_PHOTO: int = int(os.environ.get("MAX_UPLOAD_PHOTO", 10 * 1024 * 1024))
     MAX_UPLOAD_VIDEO: int = int(os.environ.get("MAX_UPLOAD_VIDEO", 50 * 1024 * 1024))
+    # Public volunteer portal (token-gated, no login): video size cap. Photos reuse
+    # MAX_UPLOAD_PHOTO. That route caps its own request body at
+    # max(photo, video) + 1 MB, independently of MAX_CONTENT_LENGTH (1 GB, tombola).
+    MAX_UPLOAD_VOLUNTEER_VIDEO: int = int(
+        os.environ.get("MAX_UPLOAD_VOLUNTEER_VIDEO", 50 * 1024 * 1024)
+    )
     MAX_UPLOAD_DOCUMENT: int = int(os.environ.get("MAX_UPLOAD_DOCUMENT", 20 * 1024 * 1024))
     # Tombola media videos can be up to 1 GB (cover videos, ceremony recordings, etc.)
     MAX_UPLOAD_TOMBOLA_VIDEO: int = int(
