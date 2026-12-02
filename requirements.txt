@@ -30,5 +30,4 @@ pyotp==2.10.0
 docx-mailmerge2==1.0.1
 pypdf==6.21.4
 Pillow==13.0.0
-bleach==6.4.0
 pywebpush==2.5.0

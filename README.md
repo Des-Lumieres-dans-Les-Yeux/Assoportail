@@ -95,7 +95,7 @@ Le premier démarrage applique les migrations automatiquement. Le compte adminis
 
 ### 4. Ouvrir l'application
 
-Accéder à `http://localhost:${APP_PORT}` (port par défaut : `8000`).
+Accéder à `http://localhost:${APP_PORT}` (port par défaut : `8000`). `APP_BIND_ADDRESS` (défaut `0.0.0.0`) choisit l'interface d'écoute : mettre `127.0.0.1` si le reverse proxy est sur la même machine.
 
 ## Variables d'environnement
 
@@ -143,6 +143,7 @@ Copier `.env.example` vers `.env` et renseigner les valeurs. Les champs obligato
 | `UPLOAD_FOLDER` | `/data/uploads` |
 | `MAX_UPLOAD_PHOTO` | `10485760` (10 Mo) |
 | `MAX_UPLOAD_VIDEO` | `52428800` (50 Mo) |
+| `MAX_UPLOAD_VOLUNTEER_VIDEO` | `52428800` (50 Mo — vidéos envoyées via le portail bénévole ; la requête de cette route est plafonnée à ce quota + 1 Mo, indépendamment de `MAX_CONTENT_LENGTH`) |
 | `MAX_UPLOAD_DOCUMENT` | `20971520` (20 Mo) |
 | `MAX_UPLOAD_TOMBOLA_VIDEO` | `1073741824` (1 Go) |
 | `MAX_CONTENT_LENGTH` | `1073741824` (1 Go — plafond du corps de requête) |

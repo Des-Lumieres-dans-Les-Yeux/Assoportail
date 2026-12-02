@@ -36,6 +36,7 @@ from app.models.machine import (
 from app.models.task import Task
 from app.models.user import User, UserPermission
 from app.models.volunteer_credit import VolunteerCredit, VolunteerCreditSource
+from app.security import safe_local_path
 from app.services.csv_io import export_machines_csv, parse_machines_csv
 
 logger = logging.getLogger(__name__)
@@ -405,8 +406,8 @@ def install(machine_id: int):
         _credit_volunteers_for_install(form, machine_installation_id=None)
         db.session.commit()
         flash("Machine récupérée et remise en stock.", "success")
-        next_url = request.form.get("_next", "")
-        if next_url.startswith("/") and not next_url.startswith("//"):
+        next_url = safe_local_path(request.form.get("_next"))
+        if next_url:
             return redirect(next_url)
         return redirect(url_for("machines.detail", machine_id=machine_id))
     else:
@@ -480,8 +481,8 @@ def install(machine_id: int):
         )
     else:
         flash(f"Machine installée {label}.", "success")
-    next_url = request.form.get("_next", "")
-    if next_url.startswith("/") and not next_url.startswith("//"):
+    next_url = safe_local_path(request.form.get("_next"))
+    if next_url:
         return redirect(next_url)
     return redirect(url_for("machines.detail", machine_id=machine_id))
 
@@ -540,8 +541,8 @@ def remove_installation(machine_id: int, inst_id: int):
             for e in errors:
                 flash(e, "danger")
 
-    next_url = request.form.get("_next", "")
-    if next_url.startswith("/") and not next_url.startswith("//"):
+    next_url = safe_local_path(request.form.get("_next"))
+    if next_url:
         return redirect(next_url)
     return redirect(url_for("machines.detail", machine_id=machine_id))
 
@@ -603,9 +604,9 @@ def add_maintenance(machine_id: int):
     db.session.add(record)
     db.session.commit()
     flash("Fiche de maintenance ouverte.", "success")
-    next_url = request.form.get("_next", "")
+    next_url = safe_local_path(request.form.get("_next"))
     # Reject protocol-relative URLs (//attacker.com) — only accept path-relative redirects.
-    if next_url.startswith("/") and not next_url.startswith("//"):
+    if next_url:
         return redirect(next_url)
     return redirect(url_for("machines.detail", machine_id=machine_id))
 
@@ -672,9 +673,9 @@ def resolve_maintenance(machine_id: int, record_id: int):
         )
     else:
         flash("Maintenance résolue, statut machine restauré.", "success")
-    next_url = request.form.get("_next", "")
+    next_url = safe_local_path(request.form.get("_next"))
     # Reject protocol-relative URLs (//attacker.com) — only accept path-relative redirects.
-    if next_url.startswith("/") and not next_url.startswith("//"):
+    if next_url:
         return redirect(next_url)
     return redirect(url_for("machines.detail", machine_id=machine_id))
 
@@ -708,16 +709,16 @@ def resolve_selected(machine_id: int):
 
     if not record_ids and open_records:
         flash("Aucune fiche de panne sélectionnée.", "warning")
-        next_url = request.form.get("_next", "")
-        if next_url.startswith("/") and not next_url.startswith("//"):
+        next_url = safe_local_path(request.form.get("_next"))
+        if next_url:
             return redirect(next_url)
         return redirect(url_for("machines.detail", machine_id=machine_id))
 
     selected = [r for r in open_records if r.id in record_ids]
     if record_ids and not selected:
         flash("Aucune fiche de panne ouverte ne correspond à la sélection.", "warning")
-        next_url = request.form.get("_next", "")
-        if next_url.startswith("/") and not next_url.startswith("//"):
+        next_url = safe_local_path(request.form.get("_next"))
+        if next_url:
             return redirect(next_url)
         return redirect(url_for("machines.detail", machine_id=machine_id))
 
@@ -752,8 +753,8 @@ def resolve_selected(machine_id: int):
         )
     else:
         flash(f"{len(selected)} fiche(s) résolue(s), statut machine restauré.", "success")
-    next_url = request.form.get("_next", "")
-    if next_url.startswith("/") and not next_url.startswith("//"):
+    next_url = safe_local_path(request.form.get("_next"))
+    if next_url:
         return redirect(next_url)
     return redirect(url_for("machines.detail", machine_id=machine_id))
 
@@ -849,8 +850,8 @@ def check_operational(machine_id: int):
         )
     else:
         flash("Machine signalée opérationnelle.", "success")
-    next_url = request.form.get("_next", "")
-    if next_url.startswith("/") and not next_url.startswith("//"):
+    next_url = safe_local_path(request.form.get("_next"))
+    if next_url:
         return redirect(next_url)
     return redirect(url_for("machines.detail", machine_id=machine_id))
 

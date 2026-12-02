@@ -368,7 +368,20 @@ class TestCampaignPreview:
         # The tag is replaced with "" in the rendered body. The info alert
         # legitimately contains [[lien_panne]] as a label, so we check the
         # body directly instead of asserting the string is absent from the page.
-        assert "<p>Signalez une panne ici : </p>" in data
+        # The body is rendered in a sandboxed iframe (srcdoc), so it is HTML-escaped.
+        assert "&lt;p&gt;Signalez une panne ici : &lt;/p&gt;" in data
+
+    def test_preview_body_is_sandboxed_and_escaped(
+        self, app: Flask, bureau_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        """Campaign HTML never lands raw in the portal page: no script injection."""
+        body_html = "<script>alert(1)</script><p>Bonjour</p>"
+        cid = _make_campaign(app, bureau_user.id, body_html=body_html)
+
+        data = bureau_client.get(f"/mailing/{cid}/preview").data.decode()
+        assert "<script>alert(1)</script>" not in data
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in data
+        assert 'sandbox="allow-popups allow-popups-to-escape-sandbox"' in data
 
     def test_member_cannot_preview_campaign(
         self, app: Flask, auth_client: FlaskClient, bureau_user: UserInfo
