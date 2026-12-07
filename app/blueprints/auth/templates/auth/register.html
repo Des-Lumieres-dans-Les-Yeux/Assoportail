@@ -14,8 +14,8 @@
 
     <h1 class="h3 mb-1">Créer un compte utilisateur</h1>
     <p class="text-muted mb-4">
-      Un mot de passe temporaire sera généré automatiquement et envoyé par email à l'utilisateur.
-      Il devra le changer lors de sa première connexion.
+      Un lien d'activation à usage unique sera envoyé par email : la personne
+      choisira elle-même son mot de passe via ce lien (valable 24 heures).
     </p>
 
     <form method="post" action="{{ url_for('auth.create_user') }}" novalidate>

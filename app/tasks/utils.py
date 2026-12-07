@@ -22,6 +22,25 @@ def public_url(endpoint: str, **values) -> str:
     return base + url_for(endpoint, **values)
 
 
+def portal_url(endpoint: str, **values) -> str | None:
+    """Build an absolute portal URL on TASK_BASE_URL — never on the request Host.
+
+    Auth emails (activation, reset) must not echo a visitor-supplied Host
+    header (spec 2026-12-05-auth-lot1, MD-4). Returns None and logs an
+    error when TASK_BASE_URL is not set: callers must refuse to queue the
+    email rather than build a link on the request address.
+    """
+    from flask import current_app, url_for
+
+    base = (current_app.config.get("TASK_BASE_URL") or "").strip().rstrip("/")
+    if not base:
+        current_app.logger.error(
+            "TASK_BASE_URL is not set — refusing to build the email link for %s", endpoint
+        )
+        return None
+    return base + url_for(endpoint, **values)
+
+
 def make_qr_img_tag(url: str, size_px: int = 150) -> str:
     """Return an inline HTML <img> tag containing a base64-encoded PNG QR code.
 

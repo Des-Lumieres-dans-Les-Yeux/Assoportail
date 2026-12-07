@@ -404,13 +404,12 @@ def import_csv():
         ).all()
     )
 
-    pending: list[tuple[User, str]] = []
+    pending: list[User] = []
     for row in rows:
         if row["email"] in existing_emails:
             flash(f"« {row['email']} » ignoré (existe déjà).", "warning")
             continue
 
-        temp_password = secrets.token_urlsafe(12)
         user = User(
             first_name=row["first_name"],
             last_name=row["last_name"],
@@ -425,27 +424,50 @@ def import_csv():
             if row["role"] == "member"
             else list(BUREAU_DEFAULT_PERMISSIONS),
         )
-        pending.append((user, temp_password))
+        pending.append(user)
         existing_emails.add(row["email"])
 
+    # MD-1: no temporary password — each member picks their own via a
+    # single-use activation link; unusable random hash for now.
     # Hash passwords on a thread pool: User.set_password is pure (no session access).
     if pending:
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(4) as pool:
-            list(pool.map(lambda p: p[0].set_password(p[1]), pending))
+            list(pool.map(lambda u: u.set_password(secrets.token_urlsafe(32)), pending))
 
-    for user, _ in pending:
+    for user in pending:
         db.session.add(user)
     db.session.commit()
-    from app.tasks.notifications import send_welcome_email_task
+    from app.services.activation import queue_activation_email
 
     created = len(pending)
-    for user, temp_password in pending:
-        send_welcome_email_task.delay(user.id, temp_password)
-    if created:
+    # Revue 2026-12-06, point 1 : mise en file uniquement après le commit
+    # réussi ; si un e-mail d'activation ne peut pas partir, le compte serait
+    # inutilisable (mot de passe aléatoire inconnu, aucun lien) — on annule
+    # sa création.
+    failed = [user for user in pending if not queue_activation_email(user)]
+    if pending:
+        # Persist the activation-token hashes minted by queue_activation_email.
+        db.session.commit()
+    if failed:
+        for user in failed:
+            db.session.delete(user)
+        db.session.commit()
+        # Revue 2026-12-06, second passage, correction 3 : le message nomme
+        # les membres concernés (file de tâches indisponible en plus de
+        # l'adresse du portail non configurée).
+        names = ", ".join(u.full_name for u in failed)
         flash(
-            f"{created} membre(s) importé(s). Un email d'accueil a été envoyé à chacun.", "success"
+            f"Impossible d'envoyer les e-mails d'activation à {names} "
+            "(adresse du portail non configurée ou file de tâches indisponible) : "
+            "les comptes concernés n'ont pas été créés.",
+            "danger",
+        )
+    elif created:
+        flash(
+            f"{created} membre(s) importé(s). Un email d'activation a été envoyé à chacun.",
+            "success",
         )
     return redirect(url_for("members.list_members"))
 
@@ -571,7 +593,6 @@ def create():
         if existing:
             form.email.errors.append("Cette adresse email est déjà utilisée.")
         else:
-            temp_password = form.password.data
             user = User(
                 email=email,
                 first_name=form.first_name.data.strip(),
@@ -584,17 +605,33 @@ def create():
                 must_change_password=True,
                 permissions=form.permissions.data or [],
             )
-            user.set_password(temp_password)
-            db.session.add(user)
-            db.session.commit()
-            from app.tasks.notifications import send_welcome_email_task
+            # MD-1: the bureau sets no password — unusable random hash until
+            # the member chooses one via the activation link.
+            import secrets
 
-            send_welcome_email_task.delay(user.id, temp_password)
-            flash(
-                f"Membre {user.full_name} créé. Un email avec les identifiants a été envoyé.",
-                "success",
-            )
-            return redirect(url_for("members.detail", user_id=user.id))
+            user.set_password(secrets.token_urlsafe(32))
+            from app.services.activation import queue_activation_email
+
+            if not queue_activation_email(user):
+                # Revue 2026-12-06, point 1 : aucun e-mail d'activation
+                # possible — le compte serait inutilisable. On ne le crée pas.
+                # (Correction 3 du second passage : False couvre aussi la
+                # panne du courtier de tâches.)
+                flash(
+                    "Impossible d'envoyer l'e-mail d'activation (adresse du portail "
+                    "non configurée ou file de tâches indisponible) : le membre "
+                    "n'a pas été créé.",
+                    "danger",
+                )
+            else:
+                db.session.add(user)
+                db.session.commit()
+                flash(
+                    f"Membre {user.full_name} créé. Un email avec un lien "
+                    "d'activation a été envoyé.",
+                    "success",
+                )
+                return redirect(url_for("members.detail", user_id=user.id))
 
     return render_template(
         "members/form.html",

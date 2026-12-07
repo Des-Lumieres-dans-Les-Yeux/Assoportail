@@ -10,32 +10,27 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task(
-    name="tasks.send_welcome_email",
+    name="tasks.send_email",
     bind=True,
     max_retries=2,
     time_limit=60,
     soft_time_limit=50,
 )
-def send_welcome_email_task(self, user_id: int, temp_password: str) -> dict:
-    """Send welcome email with temporary credentials to a newly created user."""
-    from flask import url_for
+def send_email_task(self, to_email: str, subject: str, body: str) -> dict:
+    """Deliver a pre-composed email (spec 2026-12-05-auth-lot1, MD-1).
 
-    from app.extensions import db
-    from app.models.user import User
-    from app.services.mailer import send_welcome_email
+    The message — links included — is built at request time; the task
+    manipulates no token and never sees credentials.
+    """
+    from app.services.mailer import _deliver
 
-    user = db.session.get(User, user_id)
-    if user is None:
-        return {"status": "error", "error": f"User {user_id} introuvable."}
-
-    login_url = url_for("auth.login", _external=True)
     try:
-        send_welcome_email(user.email, temp_password, user.full_name, login_url)
+        _deliver(to_email, subject, body)
     except Exception as exc:
-        logger.exception("Failed to send welcome email to user #%d", user_id)
+        logger.exception("Failed to send pre-composed email to %s", to_email)
         raise self.retry(exc=exc, countdown=30) from exc
 
-    return {"status": "ok", "user_id": user_id}
+    return {"status": "ok"}
 
 
 @shared_task(
@@ -59,35 +54,6 @@ def send_password_reset_task(self, user_id: int, reset_url: str) -> dict:
         send_password_reset_email(user.email, user.full_name, reset_url)
     except Exception as exc:
         logger.exception("Failed to send password reset email to user #%d", user_id)
-        raise self.retry(exc=exc, countdown=30) from exc
-
-    return {"status": "ok", "user_id": user_id}
-
-
-@shared_task(
-    name="tasks.send_admin_reset_email",
-    bind=True,
-    max_retries=2,
-    time_limit=60,
-    soft_time_limit=50,
-)
-def send_admin_reset_task(self, user_id: int, temp_password: str) -> dict:
-    """Send admin-initiated password reset email with new temporary credentials."""
-    from flask import url_for
-
-    from app.extensions import db
-    from app.models.user import User
-    from app.services.mailer import send_admin_reset_email
-
-    user = db.session.get(User, user_id)
-    if user is None:
-        return {"status": "error", "error": f"User {user_id} introuvable."}
-
-    login_url = url_for("auth.login", _external=True)
-    try:
-        send_admin_reset_email(user.email, temp_password, user.full_name, login_url)
-    except Exception as exc:
-        logger.exception("Failed to send admin reset email to user #%d", user_id)
         raise self.retry(exc=exc, countdown=30) from exc
 
     return {"status": "ok", "user_id": user_id}

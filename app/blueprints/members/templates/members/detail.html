@@ -14,7 +14,7 @@
   <h1 class="h3 mb-0">{{ member.full_name }}</h1>
   <div class="d-flex gap-2">
     <form action="{{ url_for('auth.admin_reset_password', user_id=member.id) }}" method="post"
-          onsubmit="return confirm('Réinitialiser le mot de passe de {{ member.full_name }} ? Un nouveau mot de passe temporaire lui sera envoyé par email.');">
+          onsubmit="return confirm('Réinitialiser le mot de passe de {{ member.full_name }} ? Un lien d\'activation à usage unique lui sera envoyé par email pour choisir son nouveau mot de passe.');">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-outline-warning btn-sm">
         Réinitialiser le MDP

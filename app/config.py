@@ -1,6 +1,9 @@
 """Flask configuration classes for development, production, and testing."""
 
+import ipaddress
 import os
+from datetime import timedelta
+from urllib.parse import urlsplit
 
 
 class Config:
@@ -14,6 +17,14 @@ class Config:
     SESSION_COOKIE_HTTPONLY: bool = True
     SESSION_COOKIE_SAMESITE: str = "Lax"
     PERMANENT_SESSION_LIFETIME: int = 86400  # 24 hours
+    # Spec 2026-12-05-auth-lot1, MD-5 : « Se souvenir de moi » — 30 jours
+    # (flask_login défaut : 365 jours).
+    REMEMBER_COOKIE_DURATION: timedelta = timedelta(days=30)
+    # Revue 2026-12-06, second passage, correction 4 : le cookie remember a
+    # les mêmes protections que le cookie de session — sinon il rouvre une
+    # session pendant 30 jours sans Secure ni SameSite.
+    REMEMBER_COOKIE_SECURE: bool = True
+    REMEMBER_COOKIE_SAMESITE: str = "Lax"
 
     SQLALCHEMY_TRACK_MODIFICATIONS: bool = False
     SQLALCHEMY_ENGINE_OPTIONS: dict = {
@@ -25,6 +36,10 @@ class Config:
     # Rate limiting (Redis backend shared with Celery)
     RATELIMIT_STORAGE_URI: str = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
     RATELIMIT_DEFAULT: str = "2000 per day;500 per hour"
+    # Spec 2026-12-05-auth-lot1, §7 : un stockage indisponible ne doit jamais
+    # bloquer les requêtes — repli en mémoire + erreurs avalées (journalisées).
+    RATELIMIT_SWALLOW_ERRORS: bool = True
+    RATELIMIT_IN_MEMORY_FALLBACK_ENABLED: bool = True
 
     # File uploads
     UPLOAD_FOLDER: str = os.environ.get("UPLOAD_FOLDER", "/data/uploads")
@@ -157,6 +172,12 @@ class DevelopmentConfig(Config):
 
     DEBUG: bool = True
     SESSION_COOKIE_SECURE: bool = False  # no HTTPS in dev
+    # Revue 2026-12-06, troisième passage, correction 6 : « Se souvenir de moi »
+    # doit fonctionner sur une instance de développement servie en HTTP —
+    # même valeur que SESSION_COOKIE_SECURE (la production garde True via
+    # Config). La référence dans le corps de classe suit tout changement
+    # ultérieur de SESSION_COOKIE_SECURE dans cette classe.
+    REMEMBER_COOKIE_SECURE: bool = SESSION_COOKIE_SECURE
     SQLALCHEMY_DATABASE_URI: str = os.environ.get(
         "DATABASE_URL",
         "postgresql://assoportail:devpassword@localhost:5432/assoportail_dev",
@@ -167,6 +188,23 @@ class DevelopmentConfig(Config):
 # .env.example placeholder for the first-run admin: pasting the example file
 # unmodified must not boot a production instance.
 _ENV_EXAMPLE_ADMIN_DEFAULT = "change-me-immediately"
+
+
+def _lisible_comme_nombre_hex(nom: str) -> bool:
+    """True si le nom ENTIER peut être lu comme un nombre hexadécimal — règle
+    C du durcissement de TASK_BASE_URL : le nom, privé de ses points, se lit
+    comme un entier en base 16 (« 0x7f.0.0.1 » → 127.0.0.1 pour un résolveur
+    qui lit les noms comme des nombres) ET contient au moins un chiffre. Un
+    nom contenant une lettre hors de a-f n'est jamais concerné («
+    cafe.example.org », « dead.example.org » sont légitimes)."""
+    sans_points = nom.replace(".", "")
+    if not any(c.isdigit() for c in sans_points):
+        return False
+    try:
+        int(sans_points, 16)
+    except ValueError:
+        return False
+    return True
 
 
 class ProductionConfig(Config):
@@ -199,6 +237,88 @@ class ProductionConfig(Config):
             )
         if not cls.ENCRYPTION_KEYS:
             raise RuntimeError("ENCRYPTION_KEYS must be set in production.")
+        # Revue 2026-12-06, sixième passage : la forme acceptée est définie une
+        # fois et tout le reste est refusé — plus d'énumération de cas (l'ancien
+        # contrôle passait http://127.1, http://2130706433, http://%6cocalhost,
+        # les barres obliques inverses et les ports invalides).
+        refus = "TASK_BASE_URL must be set to the public portal URL in production."
+        valeur = cls.TASK_BASE_URL
+        if not isinstance(valeur, str):
+            raise RuntimeError(refus)
+        # Seuls les espaces (code 32) sont retirés aux extrémités : tout autre
+        # caractère en bordure (U+202F par exemple) doit atteindre le contrôle
+        # de caractères ci-dessous, pas être effacé silencieusement.
+        valeur = valeur.strip(" ")
+        if not valeur:
+            raise RuntimeError(refus)
+        for ch in valeur:
+            if ch == "\\" or ch == "%" or ch == " ":
+                # Règle B : plus aucun espace à l'intérieur de la valeur.
+                raise RuntimeError(refus)
+            if not 32 <= ord(ch) <= 126:
+                # Règle A : seuls les caractères ASCII imprimables sont
+                # acceptés — remplace l'ancien contrôle « Cc » / « ZERO WIDTH »
+                # / « NO-BREAK SPACE » (couvre U+202F, U+2060, U+200B, U+FEFF…).
+                raise RuntimeError(refus)
+        try:
+            parts = urlsplit(valeur)
+            host = parts.hostname
+            port = parts.port
+        except ValueError:
+            raise RuntimeError(refus) from None
+        if parts.scheme not in {"http", "https"} or parts.username or parts.password:
+            raise RuntimeError(refus)
+        if port is not None and not 0 < port <= 65535:
+            raise RuntimeError(refus)
+        if not host:
+            raise RuntimeError(refus)
+        # Le point final d'un nom qualifié est une écriture DNS courante : il
+        # est retiré AVANT toutes les vérifications de forme (étiquettes,
+        # présence d'un point, caractère, nom lisible comme un nombre). Les
+        # adresses IP suivent le même traitement (127.0.0.1. est la boucle
+        # locale). La valeur enregistrée conserve le point final.
+        host = host[:-1] if host.endswith(".") else host
+        if host == "localhost" or host.endswith(".localhost"):
+            raise RuntimeError(refus)
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            addr = None
+        if addr is not None:
+            # Ramenage d'une IPv4 incluse dans une IPv6 (::ffff:a.b.c.d) à
+            # l'IPv4 qu'elle transporte — son rôle réel : ACCEPTER une adresse
+            # IPv4 publique écrite en IPv6 ([::ffff:93.184.216.34]) ; sans lui,
+            # is_reserved classe ::ffff:x en réservée et la refuse.
+            if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+                addr = addr.ipv4_mapped
+            if (
+                addr.is_loopback
+                or addr.is_unspecified
+                or addr.is_link_local
+                or addr.is_multicast
+                or addr.is_reserved
+            ):
+                raise RuntimeError(refus)
+        else:
+            # Nom : lettres, chiffres, tiret et point uniquement, au moins un
+            # point, aucune étiquette vide ni commençant ou finissant par un
+            # tiret.
+            if not all(c.isalpha() or c.isdigit() or c in "-." for c in host):
+                raise RuntimeError(refus)
+            if "." not in host:
+                raise RuntimeError(refus)
+            if any(
+                not etiquette or etiquette.startswith("-") or etiquette.endswith("-")
+                for etiquette in host.split(".")
+            ):
+                raise RuntimeError(refus)
+            # Règle C : le nom ENTIER ne doit pas pouvoir être lu comme un
+            # nombre — privé de ses points, il se lit comme un entier en base
+            # 16 et contient au moins un chiffre (« 0x7f.0.0.1 » → 127.0.0.1
+            # pour un résolveur qui lit les noms comme des nombres).
+            if _lisible_comme_nombre_hex(host):
+                raise RuntimeError(refus)
+        cls.TASK_BASE_URL = valeur
         if not cls.SQLALCHEMY_DATABASE_URI:
             raise RuntimeError("DATABASE_URL must be set in production.")
         redis_url = cls.RATELIMIT_STORAGE_URI or ""
@@ -218,6 +338,9 @@ class TestingConfig(Config):
 
     TESTING: bool = True
     SESSION_COOKIE_SECURE: bool = False
+    # Correction 4 : le client de test ne fait pas de HTTPS (comme
+    # SESSION_COOKIE_SECURE, ci-dessus).
+    REMEMBER_COOKIE_SECURE: bool = False
     WTF_CSRF_ENABLED: bool = False
     RATELIMIT_ENABLED: bool = False
     SQLALCHEMY_DATABASE_URI: str = os.environ.get(

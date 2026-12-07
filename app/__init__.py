@@ -40,6 +40,27 @@ _API_DOCS_CSP = (
 )
 
 
+# Spec 2026-12-05-auth-lot1, §6: while must_change_password is set, every
+# authenticated page redirects to the change-password form. Exemptions:
+# the auth flow itself (login/logout/change/forgot/reset/activate/2FA),
+# static files, infrastructure endpoints, and the public/API surfaces.
+_MUST_CHANGE_EXEMPT_ENDPOINTS = {
+    "auth.login",
+    "auth.logout",
+    "auth.change_password",
+    "auth.forgot_password",
+    "auth.reset_password",
+    "auth.activate",
+    "auth.verify_2fa",
+    "static",
+    "health",
+    "robots_txt",
+    "offline",
+    "service_worker",
+}
+_MUST_CHANGE_EXEMPT_PREFIXES = ("vitrine.", "api.")
+
+
 def create_app(config_name: str | None = None) -> Flask:
     """Create and configure the Flask application.
 
@@ -82,6 +103,20 @@ def create_app(config_name: str | None = None) -> Flask:
         return response
 
     @app.before_request
+    def _reset_cached_login_user():
+        """Reset flask_login's per-context user cache at the start of each request.
+
+        flask_login caches the loaded user in ``g._login_user``, which lives as
+        long as the app context. When several requests share one app context
+        (the test suite: pytest-flask keeps one alive for the whole test), the
+        cache would leak one request's user into the next. In production each
+        request gets a fresh context, so this is a no-op.
+        """
+        from flask import g
+
+        g.pop("_login_user", None)
+
+    @app.before_request
     def _restrict_internal_endpoints():
         from flask import abort, request
         from flask_login import current_user
@@ -100,6 +135,75 @@ def create_app(config_name: str | None = None) -> Flask:
             if not bureau_ok and not _is_private_ip(effective_client_ip()):
                 abort(403)
         return None
+
+    @app.before_request
+    def _enforce_session_version():
+        """MD-3 (spec 2026-12-05-auth-lot1): a session issued before the
+        account's latest password change is closed.
+
+        Sessions lacking the stamp (pre-migration sessions, or a remember
+        cookie revival) are stamped with the current version. A revival is
+        only possible when the cookie carries that same version — signed
+        server-side (VersionedLoginManager, app/extensions.py; revue
+        2026-12-06, défaut 1) — so stamping cannot re-open a session
+        predating a password change.
+        """
+        from flask import flash, redirect, session, url_for
+        from flask_login import current_user, logout_user
+
+        # Revue 2026-12-06, quatrième passage, correction 1 : une attente de
+        # double authentification ne survit pas à un changement de mot de
+        # passe du compte. Le hook tourne avant les routes : toute attente
+        # périmée (compte disparu, version du compte changée, ou tampon de
+        # version absent — sessions antérieures à la correction) est effacée,
+        # avec un message neutre. verify_2fa recompare la version : défense
+        # en profondeur.
+        if session.get("pending_2fa_user_id") is not None:
+            from app.models.user import User
+
+            pending_user = db.session.get(User, session["pending_2fa_user_id"])
+            if (
+                pending_user is None
+                or session.get("pending_2fa_version") != pending_user.session_version
+            ):
+                session.pop("pending_2fa_user_id", None)
+                session.pop("pending_2fa_version", None)
+                session.pop("pending_2fa_remember", None)
+                flash("Session expirée. Veuillez vous reconnecter.", "warning")
+
+        if not current_user.is_authenticated:
+            return None
+        stamped = session.get("session_version")
+        if stamped is None:
+            # Revue 2026-12-06, second passage, correction 5 : garde-fou
+            # dormant — toutes les voies de connexion tamponnent la session.
+            # Journalisé pour détecter toute voie qui l'omettrait.
+            logger.warning(
+                "Session sans tampon de version (utilisateur %s) — repli : "
+                "tamponnée avec la version courante",
+                current_user.id,
+            )
+            session["session_version"] = current_user.session_version
+        elif stamped != current_user.session_version:
+            logout_user()
+            return redirect(url_for("auth.login"))
+        return None
+
+    # Spec 2026-12-05-auth-lot1, §6 : un compte à changer de mot de passe est
+    # redirigé partout (exclusions : _MUST_CHANGE_EXEMPT_* en tête de fichier).
+    @app.before_request
+    def _enforce_must_change_password():
+        from flask import redirect, request, url_for
+        from flask_login import current_user
+
+        if not current_user.is_authenticated or not current_user.must_change_password:
+            return None
+        endpoint = request.endpoint or ""
+        if endpoint in _MUST_CHANGE_EXEMPT_ENDPOINTS or endpoint.startswith(
+            _MUST_CHANGE_EXEMPT_PREFIXES
+        ):
+            return None
+        return redirect(url_for("auth.change_password"))
 
     _init_extensions(app)
     _register_blueprints(app)

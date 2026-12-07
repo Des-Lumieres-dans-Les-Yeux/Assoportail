@@ -6,6 +6,9 @@ import csv
 import io
 from typing import Any
 
+from wtforms import Form, StringField
+from wtforms.validators import Email
+
 
 def _detect_delimiter(text: str) -> str | None:
     """Quote-aware delimiter for the header line, or None if none is found.
@@ -301,6 +304,12 @@ def export_members_csv(members: list[Any]) -> str:
     return buf.getvalue()
 
 
+class _MemberRowForm(Form):
+    """Validation de la colonne e-mail d'une ligne CSV (validateur Email de WTForms)."""
+
+    email = StringField("email", validators=[Email(message="Adresse e-mail invalide.")])
+
+
 def parse_members_csv(file_data: bytes) -> tuple[list[dict], list[str]]:
     """Parse CSV bytes into a list of member dicts and a list of error messages.
 
@@ -343,6 +352,14 @@ def parse_members_csv(file_data: bytes) -> tuple[list[dict], list[str]]:
 
         if line_errors:
             errors.append(f"Ligne {i} : {'; '.join(line_errors)}.")
+            continue
+
+        # Revue 2026-12-06, quatrième passage, correction 4 : format de
+        # l'adresse vérifié par le validateur Email de WTForms — une adresse
+        # mal formée rejette la ligne (aucun compte créé) en citant la ligne
+        # et l'adresse.
+        if not _MemberRowForm(data={"email": email}).validate():
+            errors.append(f"Ligne {i} : adresse e-mail invalide « {email} ».")
             continue
 
         role = row.get("role", "").strip().lower() or "member"

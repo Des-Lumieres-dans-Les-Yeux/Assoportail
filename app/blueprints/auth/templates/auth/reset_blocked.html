@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Réinitialisation du mot de passe — Assoportail{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-sm-10 col-md-6 col-lg-4">
+
+    <h1 class="h3 mb-3 text-center">Réinitialisation du mot de passe</h1>
+    {# Revue 2026-12-06, troisième passage, correction 4 : message neutre et
+       exact — ni l'email ni le mot de passe n'ont été fournis ; aucune
+       information ne révèle si le compte existe. Le formulaire n'est pas
+       affiché depuis une adresse réseau bloquée. #}
+    <p class="text-muted text-center">
+      Cette demande ne peut pas être traitée depuis cette connexion pour le moment. Réessayez plus tard ou depuis une autre connexion.
+    </p>
+    <div class="d-grid">
+      <a href="{{ url_for('auth.login') }}" class="btn btn-primary">
+        Retour à la connexion
+      </a>
+    </div>
+
+  </div>
+</div>
+{% endblock %}

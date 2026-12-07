@@ -59,20 +59,21 @@ def test_dashboard_renders_member_detail_link(
 
 
 # ---------------------------------------------------------------------------
-# §2 / §3 — Member import: batch existence check, per-member password mapping
+# §2 / §3 — Member import: batch existence check, per-member activation link
 # ---------------------------------------------------------------------------
 
 
-def _patch_welcome_task(monkeypatch) -> list[tuple[int, str]]:
+def _patch_email_task(monkeypatch) -> list[tuple[str, str, str]]:
+    """Capture les e-mails pré-rédigés remis à la file (spec 2026-12-05 MD-1)."""
     import app.tasks.notifications as notifications
 
-    calls: list[tuple[int, str]] = []
+    calls: list[tuple[str, str, str]] = []
 
-    def fake_delay(uid: int, pwd: str):
-        calls.append((uid, pwd))
+    def fake_delay(to_email: str, subject: str, body: str):
+        calls.append((to_email, subject, body))
         return None
 
-    monkeypatch.setattr(notifications.send_welcome_email_task, "delay", fake_delay)
+    monkeypatch.setattr(notifications.send_email_task, "delay", fake_delay)
     return calls
 
 
@@ -80,7 +81,7 @@ def test_import_creates_new_ignores_existing(
     app: Flask, bureau_client: FlaskClient, member_user: UserInfo, monkeypatch
 ) -> None:
     """2 new + 1 existing row → 2 users created, 1 ignored flash, 2 queued emails."""
-    calls = _patch_welcome_task(monkeypatch)
+    calls = _patch_email_task(monkeypatch)
     csv_bytes = _csv_bytes(
         [
             ("Jean", "Lefevre", "jean@test.com", "member"),
@@ -106,7 +107,7 @@ def test_reimport_same_csv_creates_none(
     app: Flask, bureau_client: FlaskClient, member_user: UserInfo, monkeypatch
 ) -> None:
     """Second import of the same CSV → 0 new users, N+M ignored, no queued emails."""
-    calls = _patch_welcome_task(monkeypatch)
+    calls = _patch_email_task(monkeypatch)
     csv_bytes = _csv_bytes(
         [
             ("Jean", "Lefevre", "jean@test.com", "member"),
@@ -137,11 +138,19 @@ def test_reimport_same_csv_creates_none(
     assert len(calls) == 2  # no new task queued on re-import
 
 
-def test_import_passwords_match_members(
+def test_import_activation_tokens_match_members(
     app: Flask, bureau_client: FlaskClient, monkeypatch
 ) -> None:
-    """Each imported user verifies with ITS OWN temp password, not another's."""
-    calls = _patch_welcome_task(monkeypatch)
+    """Each imported member gets THEIR OWN activation link (spec 2026-12-05 MD-1).
+
+    Rewritten from the old password-in-queue test: the task queue only holds
+    pre-composed messages; the token inside the email addressed to a member
+    matches the hash stored for THAT member, and no usable password exists.
+    """
+    import hashlib
+    import re
+
+    calls = _patch_email_task(monkeypatch)
     csv_bytes = _csv_bytes(
         [
             ("Jean", "Lefevre", "jean@test.com", "member"),
@@ -154,6 +163,14 @@ def test_import_passwords_match_members(
     assert response.status_code == 302
     assert len(calls) == 2
 
+    url_re = re.compile(r"/auth/activate/([A-Za-z0-9_\-]+)")
+    token_by_email: dict[str, str] = {}
+    for to_email, _subject, body in calls:
+        match = url_re.search(body)
+        assert match is not None, f"pas de lien d'activation dans l'email de {to_email}"
+        token_by_email[to_email] = match.group(1)
+    assert set(token_by_email) == {"jean@test.com", "marie@test.com"}
+
     with app.app_context():
         by_email = {
             u.email: u
@@ -162,16 +179,15 @@ def test_import_passwords_match_members(
             ).all()
         }
         assert set(by_email) == {"jean@test.com", "marie@test.com"}
-        # task arguments map each user to a password that verifies on THAT user
-        assert {uid for uid, _ in calls} == {
-            by_email["jean@test.com"].id,
-            by_email["marie@test.com"].id,
-        }
-        pwd_by_uid = dict(calls)
         jean, marie = by_email["jean@test.com"], by_email["marie@test.com"]
-        assert jean.check_password(pwd_by_uid[jean.id])
-        assert marie.check_password(pwd_by_uid[marie.id])
-        assert not jean.check_password(pwd_by_uid[marie.id])
+        jean_hash = hashlib.sha256(token_by_email["jean@test.com"].encode()).hexdigest()
+        marie_hash = hashlib.sha256(token_by_email["marie@test.com"].encode()).hexdigest()
+        assert jean.activation_token_hash == jean_hash
+        assert marie.activation_token_hash == marie_hash
+        assert jean.activation_token_hash != marie_hash
+        # Aucun mot de passe temporaire en file : le hash stocké est aléatoire.
+        assert not jean.check_password("motdepasse123")
+        assert not marie.check_password("motdepasse123")
         assert jean.must_change_password
         assert marie.must_change_password
 
@@ -195,7 +211,7 @@ def test_import_duplicate_email_within_csv(
     Regression: the pre-DB single email pre-load no longer sees rows created
     earlier in the same import — duplicates must be tracked within the batch.
     """
-    calls = _patch_welcome_task(monkeypatch)
+    calls = _patch_email_task(monkeypatch)
     csv_bytes = _csv_bytes(
         [
             ("Jean", "Lefevre", "jean@test.com", "member"),
@@ -220,16 +236,16 @@ def test_shared_tasks_resolve_real_app_in_worker_threads() -> None:
     """spec §4 — gthread : les requêtes tournent hors du thread principal.
     Un @shared_task doit résoudre l'app réelle (broker Redis), pas le
     placeholder Celery par défaut (amqp://localhost:5672) : sinon l'email
-    d'accueil part sur le broker AMQP et l'import échoue (500)."""
+    pré-rédigé part sur le broker AMQP et l'import échoue (500)."""
     import threading
 
     from app.tasks import celery as app_celery
-    from app.tasks.notifications import send_welcome_email_task
+    from app.tasks.notifications import send_email_task
 
     box: dict = {}
 
     def probe() -> None:
-        bound = send_welcome_email_task._get_current_object()
+        bound = send_email_task._get_current_object()
         box["main"] = bound.app.main
         box["broker"] = bound.app.conf.broker_url
 

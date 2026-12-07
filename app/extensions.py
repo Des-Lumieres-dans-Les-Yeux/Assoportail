@@ -5,10 +5,22 @@ in the application factory (app/__init__.py). This pattern prevents circular
 imports between blueprints and the application factory.
 """
 
+import hashlib
+import hmac
 import ipaddress
+import time
+from datetime import UTC, datetime, timedelta
 
 from flask_limiter import Limiter
 from flask_login import LoginManager
+from flask_login.config import (
+    COOKIE_DURATION,
+    COOKIE_HTTPONLY,
+    COOKIE_NAME,
+    COOKIE_SAMESITE,
+    COOKIE_SECURE,
+)
+from flask_login.utils import decode_cookie, encode_cookie
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
 from flask_talisman import Talisman
@@ -17,7 +29,144 @@ from spectree import SecurityScheme, SecuritySchemeData, SpecTree
 
 db = SQLAlchemy()
 migrate = Migrate()
-login_manager = LoginManager()
+
+
+def _remember_hmac(body: str) -> str:
+    """HMAC-SHA256 (clé SECRET_KEY) sur le corps d'un cookie « remember »."""
+    from flask import current_app
+
+    key = current_app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
+
+
+def build_remember_cookie_value(user_id: str | int, session_version: int, issued_at: int) -> str:
+    """Valeur signée du cookie « Se souvenir de moi ».
+
+    Format ``<uid|digest>.<session_version>.<issued_at>.<hmac>`` : la première
+    part est le uid signé de flask_login, le reste est couvert par un HMAC
+    (SECRET_KEY) — le client ne peut ni le forger ni le modifier. Exposé pour
+    les tests qui construisent un cookie émis à une date donnée.
+    """
+    body = f"{encode_cookie(str(user_id))}.{session_version}.{issued_at}"
+    return f"{body}.{_remember_hmac(body)}"
+
+
+def _verify_remember_cookie_value(value: str) -> tuple[str, int, int] | None:
+    """Retourne ``(user_id, session_version, issued_at)`` si le cookie est
+    correctement signé par le serveur, sinon ``None``."""
+    parts = value.rsplit(".", 3)
+    if len(parts) != 4:
+        return None
+    encoded_uid, version_s, issued_s, signature = parts
+    body = f"{encoded_uid}.{version_s}.{issued_s}"
+    if not hmac.compare_digest(_remember_hmac(body), signature):
+        return None
+    user_id = decode_cookie(encoded_uid)
+    if user_id is None:
+        return None
+    try:
+        return user_id, int(version_s), int(issued_s)
+    except ValueError:
+        return None
+
+
+class VersionedLoginManager(LoginManager):
+    """LoginManager dont le cookie « Se souvenir de moi » porte la version de
+    session du compte.
+
+    Revue 2026-12-06, défaut 1 : le cookie de flask_login (``uid|digest``) ne
+    porte aucune information d'émission — un cookie émis avant un changement
+    de mot de passe rouvrait une session contournant l'invalidation
+    ``session_version``. La valeur ici est signée côté serveur (voir
+    ``build_remember_cookie_value``) : un cookie dont la version diffère de la
+    ``session_version`` courante du compte est refusé à la revalidation, et un
+    cookie plus vieux que ``REMEMBER_COOKIE_DURATION`` est refusé côté serveur
+    (et non seulement par le navigateur).
+
+    shortcut: remplace deux méthodes privées de flask_login 0.6.3
+    (``_set_cookie``, ``_load_user_from_remember_cookie``) — la bibliothèque
+    n'expose aucun hook public pour la charge du cookie ; basculer dessus si
+    une version future en expose un.
+    """
+
+    # AVERTISSEMENT (revue 2026-12-06, second passage, correction 6) :
+    # ``_set_cookie`` et ``_load_user_from_remember_cookie`` ci-dessous sont
+    # une copie fidèle des méthodes privées de flask_login 0.6.3 — la version
+    # épinglée dans requirements.txt (Flask-Login==0.6.3). Toute mise à jour
+    # de Flask-Login doit comparer ces deux méthodes à la nouvelle version
+    # amont avant d'être acceptée.
+    def _set_cookie(self, response):
+        """Copie de ``_set_cookie`` (flask_login 0.6.3) avec la valeur versionnée."""
+        from flask import current_app, session
+
+        config = current_app.config
+        cookie_name = config.get("REMEMBER_COOKIE_NAME", COOKIE_NAME)
+        domain = config.get("REMEMBER_COOKIE_DOMAIN")
+        path = config.get("REMEMBER_COOKIE_PATH", "/")
+        secure = config.get("REMEMBER_COOKIE_SECURE", COOKIE_SECURE)
+        httponly = config.get("REMEMBER_COOKIE_HTTPONLY", COOKIE_HTTPONLY)
+        samesite = config.get("REMEMBER_COOKIE_SAMESITE", COOKIE_SAMESITE)
+
+        if "_remember_seconds" in session:
+            duration = timedelta(seconds=session["_remember_seconds"])
+        else:
+            duration = config.get("REMEMBER_COOKIE_DURATION", COOKIE_DURATION)
+        if isinstance(duration, int):
+            duration = timedelta(seconds=duration)
+
+        version = session.get("session_version")
+        if version is None:
+            # Pas de tampon de session : impossible d'entitler ce cookie —
+            # échec fermé (tous les chemins de connexion le posent).
+            return
+
+        response.set_cookie(
+            cookie_name,
+            value=build_remember_cookie_value(
+                session["_user_id"], version, int(datetime.now(UTC).timestamp())
+            ),
+            expires=datetime.now(UTC) + duration,
+            domain=domain,
+            path=path,
+            secure=secure,
+            httponly=httponly,
+            samesite=samesite,
+        )
+
+    def _load_user_from_remember_cookie(self, cookie):
+        """Copie de la méthode amont (flask_login 0.6.3) + signatures, âge et
+        version de session vérifiés avant de connecter qui que ce soit."""
+        from flask import current_app, session
+        from flask_login.signals import user_loaded_from_cookie
+
+        parsed = _verify_remember_cookie_value(cookie)
+        if parsed is None:
+            return None
+        user_id, version, issued_at = parsed
+
+        duration = current_app.config.get("REMEMBER_COOKIE_DURATION", COOKIE_DURATION)
+        if isinstance(duration, int):
+            duration = timedelta(seconds=duration)
+        if time.time() - issued_at > duration.total_seconds():
+            return None
+
+        user = self._user_callback(user_id) if self._user_callback else None
+        if user is None:
+            return None
+        if user.session_version != version:
+            # Cookie émis avant le dernier changement de mot de passe du
+            # compte — refusé (revue 2026-12-06, défaut 1).
+            return None
+
+        session["_user_id"] = user_id
+        session["_fresh"] = False
+        user_loaded_from_cookie.send(current_app._get_current_object(), user=user)
+        return user
+
+
+login_manager = VersionedLoginManager()
 talisman = Talisman()
 
 # OpenAPI / Swagger UI — servi sur /api/docs/swagger/ (CDN jsdelivr.net déjà autorisé par la CSP)

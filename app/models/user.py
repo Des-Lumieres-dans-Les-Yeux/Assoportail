@@ -129,6 +129,20 @@ class User(UserMixin, db.Model):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # SHA-256 of the currently valid password-reset token (one-time use).
     reset_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    # SHA-256 of the single-use account-activation token (24 h); the plaintext
+    # token only ever appears inside the emailed link.
+    activation_token_hash: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, default=None
+    )
+    activation_token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Spec 2026-12-05-auth-lot1, MD-3: bumped on every password change. Each
+    # session carries the version it was issued with; a mismatch closes the
+    # session (and API tokens are revoked by the same change).
+    session_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
 
     memberships: Mapped[list[Membership]] = relationship(
         "Membership",
@@ -192,15 +206,22 @@ class User(UserMixin, db.Model):
     # Password management
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def hash_password(password: str) -> str:
+        """Return the bcrypt hash of *password* — no ORM side effect.
+
+        Used by routes writing ``password_hash`` through a conditional UPDATE
+        (activation, revue 2026-12-06 défaut 2) without touching the ORM object.
+        """
+        return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
     def set_password(self, password: str) -> None:
         """Hash and store a plaintext password using bcrypt.
 
         Args:
             password: The plaintext password to hash.
         """
-        self.password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode(
-            "utf-8"
-        )
+        self.password_hash = self.hash_password(password)
 
     def check_password(self, password: str) -> bool:
         """Verify a plaintext password against the stored bcrypt hash.

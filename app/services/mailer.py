@@ -270,63 +270,32 @@ def send_cerfa_receipt_email(
     return _deliver_with_attachment(to_email, subject, body, receipt_filename, docx_bytes)
 
 
-def send_welcome_email(
+def compose_activation_email(
     to_email: str,
-    password: str,
     full_name: str,
-    login_url: str,
-) -> None:
-    """Send an account-creation welcome email with login credentials.
+    activate_url: str,
+) -> tuple[str, str]:
+    """Compose the account-activation email (subject, body) — spec MD-1.
 
-    Tries the Gmail API first; silently falls back to SMTP on any error.
+    The plaintext activation token appears only inside the link; the email is
+    composed at request time and handed to the queue ready to deliver.
 
     Args:
-        to_email:  Recipient email address.
-        password:  Plaintext temporary password to include in the message.
-        full_name: Recipient's full name used in the greeting.
-        login_url: Absolute URL to the portal login page.
+        to_email:     Recipient email address.
+        full_name:    Recipient's full name.
+        activate_url: Absolute URL of the password-choice page (single use, 24 h).
     """
-    subject = "Votre compte Assoportail a été créé"
+    subject = "Activez votre compte Assoportail"
     body = (
         f"Bonjour {full_name},\n\n"
         f"Un compte a été créé pour vous sur le portail Assoportail.\n\n"
-        f"  Adresse email : {to_email}\n"
-        f"  Mot de passe  : {password}\n\n"
-        f"Accédez au portail : {login_url}\n\n"
-        f"Vous serez invité(e) à changer votre mot de passe lors de votre\n"
-        f"première connexion.\n\n"
+        f"Choisissez votre mot de passe via le lien suivant "
+        f"(valable 24 heures, à usage unique) :\n{activate_url}\n\n"
+        f"Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n\n"
         f"Cordialement,\n"
         f"L'équipe Assoportail"
     )
-    _deliver(to_email, subject, body)
-
-
-def send_admin_reset_email(
-    to_email: str,
-    password: str,
-    full_name: str,
-    login_url: str,
-) -> None:
-    """Send an email after an admin reset a user's password.
-
-    Args:
-        to_email:  Recipient email address.
-        password:  Plaintext temporary password.
-        full_name: Recipient's full name.
-        login_url: Absolute URL to the portal login page.
-    """
-    subject = "Réinitialisation de votre mot de passe par un administrateur"
-    body = (
-        f"Bonjour {full_name},\n\n"
-        f"Un administrateur a réinitialisé votre mot de passe Assoportail.\n\n"
-        f"  Adresse email : {to_email}\n"
-        f"  Mot de passe temporaire : {password}\n\n"
-        f"Accédez au portail : {login_url}\n\n"
-        f"Vous devrez configurer un nouveau mot de passe lors de votre connexion.\n\n"
-        f"Cordialement,\n"
-        f"L'équipe Assoportail"
-    )
-    _deliver(to_email, subject, body)
+    return subject, body
 
 
 def send_password_reset_email(

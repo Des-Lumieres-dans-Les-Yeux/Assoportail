@@ -25,8 +25,9 @@ class LoginForm(FlaskForm):
 class CreateUserForm(FlaskForm):
     """Form for creating a new user account (bureau admins only).
 
-    A temporary password is generated server-side and sent by email.
-    No password fields are shown to the admin.
+    No password is generated or sent (spec MD-1): the person chooses one via
+    a single-use activation link emailed to them. No password fields are
+    shown to the admin.
     """
 
     first_name = StringField(

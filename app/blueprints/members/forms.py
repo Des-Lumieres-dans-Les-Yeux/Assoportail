@@ -7,7 +7,6 @@ from wtforms import (
     BooleanField,
     DateField,
     DecimalField,
-    PasswordField,
     SelectField,
     SelectMultipleField,
     StringField,
@@ -38,7 +37,8 @@ class MultiCheckboxField(SelectMultipleField):
 class MemberCreateForm(FlaskForm):
     """Form for creating a new member (bureau only).
 
-    A temporary password is required; the member should change it on first login.
+    Spec MD-1: the bureau sets no password — the member chooses one via a
+    single-use activation link sent by email.
     """
 
     first_name = StringField(
@@ -55,13 +55,6 @@ class MemberCreateForm(FlaskForm):
             DataRequired(message="L'adresse email est obligatoire."),
             Email(message="Adresse email invalide."),
             Length(max=254),
-        ],
-    )
-    password = PasswordField(
-        "Mot de passe temporaire",
-        validators=[
-            DataRequired(message="Un mot de passe temporaire est obligatoire."),
-            Length(min=12, message="Le mot de passe doit contenir au moins 12 caractères."),
         ],
     )
     role = SelectField(

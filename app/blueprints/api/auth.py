@@ -57,6 +57,12 @@ def api_token_required(f: Callable) -> Callable:
                 return _token_error("Token révoqué.")
             return _token_error("Token expiré.")
 
+        # Spec 2026-12-05-auth-lot1, §6 : tant que le compte doit changer son
+        # mot de passe, l'API refuse ses jetons (403, pas 401 : le jeton est
+        # valide, c'est le compte qui est en attente).
+        if token.user.must_change_password:
+            return _token_error("Changement de mot de passe requis avant toute utilisation.", 403)
+
         # Mise à jour de last_used_at (commit léger, erreur non bloquante)
         try:
             from datetime import UTC, datetime
