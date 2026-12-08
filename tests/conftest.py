@@ -26,16 +26,16 @@ from collections.abc import Iterator
 import bcrypt
 import pytest
 from dotenv import load_dotenv
+from sqlalchemy.engine import make_url
 
 load_dotenv()
 
 # ---------------------------------------------------------------------------
-# Verrou environnement — décision 2026-12-08 (D3, spec
-# fail-closed-lockout-env-lock). La suite refuse de frapper PostgreSQL 5432 /
-# Redis 6379 par défaut : sans export explicite, les tests tomberaient sur
-# une autre pile (données réelles ou infra d'un autre projet). Seule voie
-# nomade : les variables dans l'environnement (ou le .env chargez ci-dessus).
-# Contournement explicite : ALLOW_DEFAULT_TEST_INFRA=1, avec warning rouge.
+# Verrou d'environnement. La suite refuse de frapper PostgreSQL 5432 / Redis
+# 6379 par défaut : sans export explicite, les tests tomberaient sur une autre
+# pile (données réelles ou infra d'un autre projet). Les variables viennent de
+# l'environnement ou du .env chargé ci-dessus. Contournement explicite :
+# ALLOW_DEFAULT_TEST_INFRA=1, avec un avertissement.
 # ---------------------------------------------------------------------------
 _missing_env = [name for name in ("TEST_DATABASE_URL", "REDIS_URL") if not os.environ.get(name)]
 if _missing_env:
@@ -53,10 +53,25 @@ if _missing_env:
             f"Refus de frapper 5432/6379 par défaut — variable(s) manquante(s) : "
             f"{', '.join(_missing_env)}. Exportez la cible de la suite, par exemple "
             "l'infra locale du wiki : TEST_DATABASE_URL="
-            "postgresql://assoportail:devpassword@127.0.0.1:55440/assoportail_dev "
+            "postgresql://assoportail:devpassword@127.0.0.1:55440/assoportail_test "
             "REDIS_URL=redis://127.0.0.1:56380/0. Contournement explicite "
             "(infra par défaut assumée) : ALLOW_DEFAULT_TEST_INFRA=1."
         )
+
+# La suite vide chaque table après chaque test et supprime le schéma en fin de
+# session : seule une base dont le nom finit par « _test » est acceptée.
+_test_db_name = make_url(
+    os.environ.get(
+        "TEST_DATABASE_URL",
+        "postgresql://assoportail:devpassword@localhost:5432/assoportail_test",
+    )
+).database
+if not (_test_db_name or "").endswith("_test"):
+    raise pytest.UsageError(
+        f"TEST_DATABASE_URL vise la base « {_test_db_name} » : la suite vide et supprime "
+        "toutes ses tables. Utilisez une base dont le nom finit par « _test » "
+        "(par exemple assoportail_test)."
+    )
 
 from flask import Flask
 from flask.testing import FlaskClient
