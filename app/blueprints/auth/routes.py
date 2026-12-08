@@ -5,6 +5,8 @@ import hmac
 import json
 import logging
 import secrets
+import time
+import uuid
 from datetime import UTC, datetime
 from typing import cast
 
@@ -21,14 +23,29 @@ from app.security import safe_local_path
 
 logger = logging.getLogger(__name__)
 
-# Spec 2026-12-05-auth-lot1, MD-2: failures are counted per email AND per
-# network address, each in a 15-minute window. An email locks from 5 failures
-# that came from at least two distinct addresses; one address is blocked from
-# 20 failures, whatever the targeted account.
-_LOCKOUT_MAX_ATTEMPTS = 5
-_LOCKOUT_MIN_IPS = 2
-_IP_BLOCK_ATTEMPTS = 20
-_LOCKOUT_WINDOW_SECONDS = 900  # 15 minutes
+# Spec 2026-12-08 W6 (audit K3) : le compte SEUL n'est plus une clé de
+# verrouillage — il était DoSable par quiconque connaît l'identifiant (5
+# échecs depuis 2 IP verrouillaient le compte de la victime). La clé
+# opérationnelle est le couple (compte, IP) : chaque IP ne verrouille que son
+# propre couple, la victime reste connectable depuis ses autres adresses.
+# Second compteur : le seau IP global (tous comptes confondus) rattrape la
+# répartition d'échecs sur plusieurs comptes depuis une même adresse.
+# Fenêtre GLISSANTE de 10 min (ZSET Redis : membre unique, score =
+# horodatage, vieilles entrées éliminées à chaque écriture et lecture).
+_PAIR_MAX_ATTEMPTS = 5
+# Seau IP : 10 = 2× le seuil couple (autonomie documentée D-W6-1b, spec W6) —
+# assez haut pour une IP partagée (NAT familial), assez bas pour bloquer une
+# répartition d'échecs sur plusieurs comptes depuis une même adresse.
+_IP_BLOCK_ATTEMPTS = 10
+_LOCKOUT_WINDOW_SECONDS = 600  # 10 minutes
+
+# Décision W6 2026-12-08 (D-W6-2) : fail-open — si Redis est injoignable, la
+# vérification du verrouillage est sautée (portail associatif : la
+# disponibilité prime ; risque résiduel couvert par le hachage des mots de
+# passe, HTTPS et les logs). Le warning de panne est borné à 1 fois par
+# heure pour ne pas noyer les journaux à chaque requête.
+_REDIS_WARN_INTERVAL_SECONDS = 3600
+_redis_down_warned_at: float | None = None
 
 
 def _get_redis():
@@ -37,81 +54,132 @@ def _get_redis():
     return redis.from_url(uri)
 
 
-def _is_locked_out(email: str) -> bool:
-    """True when the email saw >=5 failures from >=2 distinct network addresses.
+def _warn_redis_unavailable(operation: str) -> None:
+    """Warning de panne Redis, borné à 1 émission par heure (D-W6-2).
 
-    Decision 2026-12-08 (D2, spec fail-closed-lockout-env-lock) : une panne
-    Redis pendant la VÉRIFICATION est un refus — l'indisponibilité ne doit
-    jamais devenir une porte de brute force. Le visiteur reçoit le message
-    neutre exact du verrouillage réel (aucune énumération) ; la distinction
-    panne/verrouillage réel n'existe que dans les logs serveur.
+    Le garde est un état de module : par processus, pas partagé entre workers
+    (chaque worker émet au moins son propre warning — suffisant pour
+    l'exploitation).
     """
+    global _redis_down_warned_at
+    now = time.monotonic()
+    if _redis_down_warned_at is None or now - _redis_down_warned_at >= _REDIS_WARN_INTERVAL_SECONDS:
+        _redis_down_warned_at = now
+        logger.warning(
+            "Redis indisponible (%s) — vérification du verrouillage sautée "
+            "(fail-open, décision W6 2026-12-08)",
+            operation,
+        )
+
+
+def _is_pair_locked_out(email: str, ip: str | None) -> bool:
+    """True quand le couple (compte, IP) a vu ≥5 échecs dans la fenêtre glissante.
+
+    Décision W6 2026-12-08 (audit K3) : la clé de verrouillage est le couple,
+    jamais le compte seul — un compte n'est plus DoSable depuis une autre IP.
+    Sans IP : pas de couple formable, pas de vérification (précédent MD-8 du
+    rate-limiter : un repli partagerait un bucket entre clients). Fail-open
+    sur panne Redis (D-W6-2).
+    """
+    if not ip:
+        return False
     email = email.lower().strip()
     try:
         r = _get_redis()
-        attempts = r.get(f"login_fail:{email}")
-        if attempts is None or int(attempts) < _LOCKOUT_MAX_ATTEMPTS:
-            return False
-        return r.scard(f"login_fail_ips:{email}") >= _LOCKOUT_MIN_IPS
+        key = f"lockout:pair:{email}:{ip}"
+        now = time.time()
+        r.zremrangebyscore(key, 0, now - _LOCKOUT_WINDOW_SECONDS)
+        return r.zcard(key) >= _PAIR_MAX_ATTEMPTS
     except Exception:
-        logger.warning("Redis indisponible — verrouillage non vérifiable ; refus (fail-closed)")
-        return True
+        _warn_redis_unavailable("vérification lockout couple (compte, IP)")
+        return False
 
 
 def _is_ip_blocked(ip: str | None) -> bool:
-    """True when one network address reached 20 failures in the window.
+    """True quand une adresse réseau a atteint 10 échecs, tous comptes confondus.
 
-    Decision 2026-12-08 (D2) : même refus fail-closed que `_is_locked_out`
-    quand Redis lève une exception — ce contrôle garde aussi le chemin
-    réinitialisation (page neutre `reset_blocked.html`).
+    Seau IP global — il rattrape la répartition d'échecs sur plusieurs comptes
+    depuis une même adresse, que les verrouillages par couple ne voient pas.
+    Garde aussi le chemin réinitialisation (page neutre `reset_blocked.html`).
+    Fail-open sur panne Redis (D-W6-2).
     """
     if not ip:
         return False
     try:
         r = _get_redis()
-        attempts = r.get(f"login_fail_ip:{ip}")
-        return attempts is not None and int(attempts) >= _IP_BLOCK_ATTEMPTS
+        key = f"lockout:ip:{ip}"
+        now = time.time()
+        r.zremrangebyscore(key, 0, now - _LOCKOUT_WINDOW_SECONDS)
+        return r.zcard(key) >= _IP_BLOCK_ATTEMPTS
     except Exception:
-        logger.warning("Redis indisponible — blocage non vérifiable ; refus (fail-closed)")
-        return True
+        _warn_redis_unavailable("vérification blocage adresse IP")
+        return False
 
 
 def _record_failed_attempt(email: str, ip: str | None = None) -> None:
-    """Count one failed password login, per email and per network address."""
-    email = email.lower().strip()
-    try:
-        r = _get_redis()
-        pipe = r.pipeline()
-        # EXPIRE NX: set the TTL only if the key has none, pinning the
-        # 15-minute window at the first failure. A plain EXPIRE would slide
-        # the window on every attempt, letting an attacker keep a victim
-        # locked out indefinitely with a low-rate stream of bad passwords.
-        pipe.incr(f"login_fail:{email}")
-        pipe.expire(f"login_fail:{email}", _LOCKOUT_WINDOW_SECONDS, nx=True)
-        if ip:
-            pipe.sadd(f"login_fail_ips:{email}", ip)
-            pipe.expire(f"login_fail_ips:{email}", _LOCKOUT_WINDOW_SECONDS, nx=True)
-            pipe.incr(f"login_fail_ip:{ip}")
-            pipe.expire(f"login_fail_ip:{ip}", _LOCKOUT_WINDOW_SECONDS, nx=True)
-        pipe.execute()
-    except Exception:
-        logger.warning("Could not record failed login attempt in Redis")
+    """Enregistre un échec de connexion dans le couple (compte, IP) et le seau IP.
 
-
-def _clear_lockout(email: str) -> None:
-    """Clear the email failure counters after a successful authentication.
-
-    Revue 2026-12-06, second passage, correction 1 : le compteur d'adresse
-    réseau ``login_fail_ip:{ip}`` n'est effacé par AUCUN chemin — ni succès de
-    connexion, ni réinitialisation par lien. Un visiteur non identifié devrait
-    sinon effacer lui-même le blocage de son adresse : demander un lien de
-    réinitialisation pour n'importe quelle adresse e-mail, puis ouvrir ce lien
-    depuis l'adresse bloquée. Il expire avec sa fenêtre de 15 minutes.
+    Chaque engagement de verrouillage (seuil couple ou seuil IP atteint) est
+    journalisé ici — avec l'identifiant et l'adresse, JAMAIS le mot de passe
+    (D-W6-1d). Sans IP : pas d'enregistrement (précédent MD-8). Panne Redis :
+    warning borné (D-W6-2) — un échec perdu pendant la panne est couvert par
+    la fenêtre glissante de 10 min.
     """
+    if not ip:
+        return
     email = email.lower().strip()
     try:
         r = _get_redis()
-        r.delete(f"login_fail:{email}", f"login_fail_ips:{email}")
+        now = time.time()
+        member = uuid.uuid4().hex
+        pair_key = f"lockout:pair:{email}:{ip}"
+        ip_key = f"lockout:ip:{ip}"
+        pipe = r.pipeline()
+        pipe.zadd(pair_key, {member: now})
+        pipe.zremrangebyscore(pair_key, 0, now - _LOCKOUT_WINDOW_SECONDS)
+        pipe.zcard(pair_key)
+        pipe.expire(pair_key, _LOCKOUT_WINDOW_SECONDS)
+        pipe.zadd(ip_key, {member: now})
+        pipe.zremrangebyscore(ip_key, 0, now - _LOCKOUT_WINDOW_SECONDS)
+        pipe.zcard(ip_key)
+        pipe.expire(ip_key, _LOCKOUT_WINDOW_SECONDS)
+        results = pipe.execute()
+        pair_count: int = results[2]
+        ip_count: int = results[5]
+        if pair_count == _PAIR_MAX_ATTEMPTS:
+            logger.warning(
+                "Verrouillage engagé : compte %s depuis %s (%d échecs en %d min) "
+                "— mot de passe jamais journalisé",
+                email,
+                ip,
+                pair_count,
+                _LOCKOUT_WINDOW_SECONDS // 60,
+            )
+        if ip_count == _IP_BLOCK_ATTEMPTS:
+            logger.warning(
+                "Blocage adresse engagé : %s (%d échecs tous comptes en %d min)",
+                ip,
+                ip_count,
+                _LOCKOUT_WINDOW_SECONDS // 60,
+            )
+    except Exception:
+        _warn_redis_unavailable("enregistrement des échecs de connexion")
+
+
+def _clear_lockout(email: str, ip: str | None = None) -> None:
+    """Un succès remet à zéro LE couple (compte, IP) qui a réussi — rien d'autre.
+
+    Les couples des autres comptes et le seau IP ne sont jamais effacés :
+    quiconque possède un compte ne doit pas pouvoir effacer le blocage de son
+    adresse (revue 2026-12-06, décision conservée sous W6 ; le seau expire
+    seul avec sa fenêtre glissante). Sans IP : rien à effacer.
+    """
+    if not ip:
+        return
+    email = email.lower().strip()
+    try:
+        r = _get_redis()
+        r.delete(f"lockout:pair:{email}:{ip}")
     except Exception:
         logger.debug("Could not clear login lockout from Redis")
 
@@ -152,9 +220,10 @@ def login():
         email_input = form.email.data.lower().strip()
         ip = effective_client_ip()
 
-        # MD-2: a locked email or a blocked network address is refused with the
-        # exact same generic message as a wrong password — no distinct signal.
-        if _is_ip_blocked(ip) or _is_locked_out(email_input):
+        # MD-2 + W6 (audit K3) : un couple verrouillé ou une adresse bloquée
+        # est refusé avec le message générique EXACT du mot de passe erroné —
+        # aucun signal distinct.
+        if _is_ip_blocked(ip) or _is_pair_locked_out(email_input, ip):
             flash("Adresse email ou mot de passe incorrect.", "danger")
             return render_template("auth/login.html", form=form)
 
@@ -193,9 +262,10 @@ def login():
             session["pending_2fa_version"] = user.session_version
             return redirect(url_for("auth.verify_2fa"))
 
-        # Revue 2026-12-06, point 2 : pas l'adresse réseau — un succès ne
-        # remet pas à zéro le compteur d'adresse (fenêtre de 15 min).
-        _clear_lockout(email_input)
+        # W6 (D-W6-1c) : le succès remet à zéro LE couple (compte, IP) —
+        # jamais les couples des autres comptes, jamais le seau IP (revue
+        # 2026-12-06, point 2, conservé : le seau expire seul avec sa fenêtre).
+        _clear_lockout(email_input, ip)
         user.last_login_at = datetime.now(UTC)
         db.session.commit()
         login_user(user, remember=form.remember_me.data)
@@ -272,9 +342,10 @@ def verify_2fa():
             session.pop("pending_2fa_user_id", None)
             session.pop("pending_2fa_version", None)
             remember = session.pop("pending_2fa_remember", False)
-            # Revue 2026-12-06, point 2 : le compteur d'adresse réseau n'est
-            # pas remis à zéro par une connexion réussie (2FA comprise).
-            _clear_lockout(user.email)
+            # W6 (D-W6-1c) : le succès (2FA comprise) remet à zéro le couple
+            # (compte, IP de la vérification) — le seau IP n'est pas remis à
+            # zéro (revue 2026-12-06, point 2, conservé).
+            _clear_lockout(user.email, effective_client_ip())
             user.last_login_at = datetime.now(UTC)
             db.session.commit()
             login_user(user, remember=remember)
@@ -606,9 +677,10 @@ def reset_password(token: str):
         # MD-3: the reset closes every open session and revokes API tokens.
         _invalidate_sessions_and_tokens(user)
         db.session.commit()
-        # Revue 2026-12-06, second passage, correction 1 : jamais l'adresse
-        # réseau — le compteur expire seul avec sa fenêtre de 15 minutes.
-        _clear_lockout(user.email)
+        # W6 (D-W6-1c) : la réinitialisation réussie efface le couple
+        # (compte, IP) — jamais le seau IP (revue 2026-12-06, second passage,
+        # correction 1, conservé : il expire seul avec sa fenêtre glissante).
+        _clear_lockout(user.email, effective_client_ip())
         flash("Votre mot de passe a été réinitialisé. Vous pouvez vous connecter.", "success")
         return redirect(url_for("auth.login"))
 
@@ -778,7 +850,8 @@ def activate(token: str):
         )
         db.session.commit()
 
-        _clear_lockout(user.email)
+        # W6 (D-W6-1c) : efface le couple (compte, IP) — jamais le seau IP.
+        _clear_lockout(user.email, effective_client_ip())
         # Revue 2026-12-06, point 4 : un visiteur déjà connecté sur un autre
         # compte est déconnecté explicitement avant de connecter le compte
         # activé ; la valeur de retour de login_user est vérifiée.
