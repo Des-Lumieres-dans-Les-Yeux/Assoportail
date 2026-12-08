@@ -37,7 +37,14 @@ def _get_redis():
 
 
 def _is_locked_out(email: str) -> bool:
-    """True when the email saw >=5 failures from >=2 distinct network addresses."""
+    """True when the email saw >=5 failures from >=2 distinct network addresses.
+
+    Decision 2026-12-08 (D2, spec fail-closed-lockout-env-lock) : une panne
+    Redis pendant la VÉRIFICATION est un refus — l'indisponibilité ne doit
+    jamais devenir une porte de brute force. Le visiteur reçoit le message
+    neutre exact du verrouillage réel (aucune énumération) ; la distinction
+    panne/verrouillage réel n'existe que dans les logs serveur.
+    """
     email = email.lower().strip()
     try:
         r = _get_redis()
@@ -46,11 +53,17 @@ def _is_locked_out(email: str) -> bool:
             return False
         return r.scard(f"login_fail_ips:{email}") >= _LOCKOUT_MIN_IPS
     except Exception:
-        return False
+        logger.warning("Redis indisponible — verrouillage non vérifiable ; refus (fail-closed)")
+        return True
 
 
 def _is_ip_blocked(ip: str | None) -> bool:
-    """True when one network address reached 20 failures in the window."""
+    """True when one network address reached 20 failures in the window.
+
+    Decision 2026-12-08 (D2) : même refus fail-closed que `_is_locked_out`
+    quand Redis lève une exception — ce contrôle garde aussi le chemin
+    réinitialisation (page neutre `reset_blocked.html`).
+    """
     if not ip:
         return False
     try:
@@ -58,7 +71,8 @@ def _is_ip_blocked(ip: str | None) -> bool:
         attempts = r.get(f"login_fail_ip:{ip}")
         return attempts is not None and int(attempts) >= _IP_BLOCK_ATTEMPTS
     except Exception:
-        return False
+        logger.warning("Redis indisponible — blocage non vérifiable ; refus (fail-closed)")
+        return True
 
 
 def _record_failed_attempt(email: str, ip: str | None = None) -> None:

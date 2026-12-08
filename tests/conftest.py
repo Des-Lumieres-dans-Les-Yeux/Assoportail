@@ -19,12 +19,44 @@ Design choices:
 """
 
 import dataclasses
+import os
+import sys
 
 import bcrypt
 import pytest
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# ---------------------------------------------------------------------------
+# Verrou environnement — décision 2026-12-08 (D3, spec
+# fail-closed-lockout-env-lock). La suite refuse de frapper PostgreSQL 5432 /
+# Redis 6379 par défaut : sans export explicite, les tests tomberaient sur
+# une autre pile (données réelles ou infra d'un autre projet). Seule voie
+# nomade : les variables dans l'environnement (ou le .env chargez ci-dessus).
+# Contournement explicite : ALLOW_DEFAULT_TEST_INFRA=1, avec warning rouge.
+# ---------------------------------------------------------------------------
+_missing_env = [name for name in ("TEST_DATABASE_URL", "REDIS_URL") if not os.environ.get(name)]
+if _missing_env:
+    if os.environ.get("ALLOW_DEFAULT_TEST_INFRA") == "1":
+        print(
+            "\033[1;31m"
+            "⚠ ALLOW_DEFAULT_TEST_INFRA=1 — suite de tests sur les infra PAR DÉFAUT "
+            f"(PostgreSQL 5432, Redis 6379) : {', '.join(_missing_env)} manquante(s). "
+            "Risque de données réelles touchées par erreur — assumé en conscience."
+            "\033[0m",
+            file=sys.stderr,
+        )
+    else:
+        raise pytest.UsageError(
+            f"Refus de frapper 5432/6379 par défaut — variable(s) manquante(s) : "
+            f"{', '.join(_missing_env)}. Exportez la cible de la suite, par exemple "
+            "l'infra locale du wiki : TEST_DATABASE_URL="
+            "postgresql://assoportail:devpassword@127.0.0.1:55440/assoportail_dev "
+            "REDIS_URL=redis://127.0.0.1:56380/0. Contournement explicite "
+            "(infra par défaut assumée) : ALLOW_DEFAULT_TEST_INFRA=1."
+        )
+
 from flask import Flask
 from flask.testing import FlaskClient
 
