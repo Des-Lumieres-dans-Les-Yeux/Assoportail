@@ -1,10 +1,9 @@
-"""Spec 2026-12-08 — D2 : verrouillage fail-closed (Redis down → refus).
+"""Verrouillage fail-closed : Redis en panne, connexion et réinitialisation refusées.
 
-Propriété : quand la vérification du verrouillage (compte verrouillé OU
-adresse réseau bloquée) ne peut pas aboutir car Redis lève une exception, la
-tentative est refusée avec le message neutre EXACT du verrouillage réel —
-aucune énumération, aucun signal distinct, aucune écriture déclenchée,
-compteurs intacts au retour de Redis, pas de verrou fantôme en base.
+Quand l'état du verrouillage (compte verrouillé ou adresse bloquée) ne peut
+pas être lu, la tentative est refusée avec un message d'indisponibilité
+identique pour tous les comptes, l'erreur est journalisée, et rien n'est
+écrit : compteurs intacts au retour de Redis, ligne utilisateur inchangée.
 """
 
 from __future__ import annotations
@@ -23,8 +22,7 @@ from app.extensions import db as _db
 from app.models.user import User
 from tests.conftest import UserInfo
 
-GENERIC_REFUSAL = "Adresse email ou mot de passe incorrect"
-BLOCKED_PAGE_SIGNAL = "ne peut pas être traitée depuis cette connexion"
+UNAVAILABLE = "Service temporairement indisponible"
 
 
 # ---------------------------------------------------------------------------
@@ -78,65 +76,46 @@ def _user_row(app: Flask, email: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# §1a — Les helpers de vérification passent en refus sur exception
-# ---------------------------------------------------------------------------
-
-
-class TestHelpersFailClosed:
-    """Une vérification impossible est traitée comme un verrouillage engage."""
-
-    def test_is_locked_out_true_on_redis_exception(self, monkeypatch) -> None:
-        _kill_redis(monkeypatch)
-        assert auth_routes._is_locked_out("qui-conque@test.com", "203.0.113.98") is True
-
-    def test_is_ip_blocked_true_on_redis_exception(self, monkeypatch) -> None:
-        _kill_redis(monkeypatch)
-        assert auth_routes._is_ip_blocked("203.0.113.99") is True
-
-
-# ---------------------------------------------------------------------------
-# §1b/§1c — HTTP : refus au bon mot de passe, message neutre identique
+# Connexion : refus explicite, identique quel que soit le compte, journalisé
 # ---------------------------------------------------------------------------
 
 
 class TestLoginRefusedWhenRedisDown:
-    """Panne Redis → la connexion est refusée, sans signal distinct."""
+    """Panne Redis → la connexion est refusée avec un message d'indisponibilité."""
 
     def test_correct_password_refused_when_redis_down(
         self, app: Flask, member_user: UserInfo, redis_down
     ) -> None:
         c = app.test_client()
         resp = _login(c, member_user.email, "motdepasse123", ip="203.0.113.71")
-        assert resp.status_code == 200
-        assert GENERIC_REFUSAL in resp.data.decode()
+        assert resp.status_code == 503
+        assert UNAVAILABLE in html.unescape(resp.data.decode())
         # Aucune session ouverte : la page protégée renvoie vers la connexion.
         assert c.get("/members/profile").status_code in {301, 302}
 
-    def test_refusal_carries_no_enumeration_signal(
+    def test_refusal_is_identical_for_known_and_unknown_accounts(
         self, app: Flask, member_user: UserInfo, redis_down
     ) -> None:
-        c = app.test_client()
-        resp = _login(c, member_user.email, "motdepasse123", ip="203.0.113.72")
-        raw = resp.data.decode()
-        assert GENERIC_REFUSAL in raw
-        body = html.unescape(raw).lower()
-        for signal in ("verrouill", "indisponib", "maintenance", "trop de tentatives", "redis"):
-            assert signal not in body, f"signal d'énumération révélé : {signal!r}"
+        known = _login(app.test_client(), member_user.email, "motdepasse123", ip="203.0.113.72")
+        unknown = _login(app.test_client(), "personne@test.com", "x", ip="203.0.113.72")
+        assert known.status_code == unknown.status_code == 503
+        assert known.data.replace(member_user.email.encode(), b"") == unknown.data.replace(
+            b"personne@test.com", b""
+        )
 
-    def test_outage_is_logged_as_server_side_warning(
+    def test_outage_is_logged_as_an_error(
         self, app: Flask, member_user: UserInfo, redis_down, caplog
     ) -> None:
-        # La distinction panne / verrouillage réel vit dans les logs serveur,
-        # jamais dans la réponse au visiteur.
-        with caplog.at_level(logging.WARNING):
-            c = app.test_client()
-            _login(c, member_user.email, "motdepasse123", ip="203.0.113.73")
-        warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-        assert any("fail-closed" in r.getMessage() for r in warnings)
+        with caplog.at_level(logging.ERROR):
+            _login(app.test_client(), member_user.email, "motdepasse123", ip="203.0.113.73")
+        assert any(
+            r.levelno == logging.ERROR and "Redis indisponible" in r.getMessage()
+            for r in caplog.records
+        )
 
 
 # ---------------------------------------------------------------------------
-# §1d — Retour de Redis : compteurs intacts, pas de verrou fantôme DB
+# Retour de Redis : compteurs intacts, pas de verrou fantôme DB
 # ---------------------------------------------------------------------------
 
 
@@ -161,8 +140,8 @@ class TestCountersIntactAcrossOutage:
         _kill_redis(monkeypatch)
         c = app.test_client()
         resp = _login(c, email, "motdepasse123", ip=ip_b)
-        assert resp.status_code == 200
-        assert GENERIC_REFUSAL in resp.data.decode()
+        assert resp.status_code == 503
+        assert UNAVAILABLE in html.unescape(resp.data.decode())
 
         # Redis revient.
         monkeypatch.undo()
@@ -180,12 +159,12 @@ class TestCountersIntactAcrossOutage:
 
 
 # ---------------------------------------------------------------------------
-# §1e — Le chemin réinitialisation applique le même refus neutre
+# Le chemin réinitialisation applique le même refus
 # ---------------------------------------------------------------------------
 
 
 class TestResetPathFailClosed:
-    """Adresse non vérifiable pendant la panne → page neutre, rien ne change."""
+    """Adresse non vérifiable pendant la panne → refus, rien ne change."""
 
     def test_reset_password_refused_when_redis_down(
         self, app: Flask, member_user: UserInfo, monkeypatch
@@ -206,8 +185,8 @@ class TestResetPathFailClosed:
             data={"new_password": "nouveau-mdp-123", "new_password_confirm": "nouveau-mdp-123"},
             environ_base={"REMOTE_ADDR": "203.0.113.85"},
         )
-        assert resp.status_code == 200
-        assert BLOCKED_PAGE_SIGNAL in html.unescape(resp.data.decode())
+        assert resp.status_code == 503
+        assert UNAVAILABLE in html.unescape(resp.data.decode())
 
         # Le mot de passe n'a PAS été changé : l'ancien fonctionne au retour.
         monkeypatch.undo()

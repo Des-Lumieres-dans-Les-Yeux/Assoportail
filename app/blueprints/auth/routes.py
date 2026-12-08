@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 _LOCKOUT_MAX_ATTEMPTS = 5
 _IP_BLOCK_ATTEMPTS = 20
 _LOCKOUT_WINDOW_SECONDS = 900  # 15 minutes
+_SERVICE_UNAVAILABLE = "Service temporairement indisponible. Réessayez dans quelques minutes."
 
 
 def _get_redis():
@@ -60,36 +61,32 @@ def _network_key(ip: str | None) -> str:
 def _is_locked_out(email: str, ip: str | None) -> bool:
     """True when the account saw >=5 failures from this client's network address.
 
-    Decision 2026-12-08 (D2, spec fail-closed-lockout-env-lock) : une panne
-    Redis pendant la VÉRIFICATION est un refus — l'indisponibilité ne doit
-    jamais devenir une porte de brute force. Le visiteur reçoit le message
-    neutre exact du verrouillage réel (aucune énumération) ; la distinction
-    panne/verrouillage réel n'existe que dans les logs serveur.
+    Raises redis.RedisError when Redis is down: callers refuse the attempt
+    (fail-closed), an outage must never open a brute-force window.
     """
     email = email.lower().strip()
-    try:
-        attempts = _get_redis().hget(f"login_fail_pair:{email}", _network_key(ip))
-        return attempts is not None and int(attempts) >= _LOCKOUT_MAX_ATTEMPTS
-    except Exception:
-        logger.warning("Redis indisponible — verrouillage non vérifiable ; refus (fail-closed)")
-        return True
+    attempts = _get_redis().hget(f"login_fail_pair:{email}", _network_key(ip))
+    return attempts is not None and int(attempts) >= _LOCKOUT_MAX_ATTEMPTS
 
 
 def _is_ip_blocked(ip: str | None) -> bool:
     """True when one network address reached 20 failures in the window.
 
-    Decision 2026-12-08 (D2) : même refus fail-closed que `_is_locked_out`
-    quand Redis lève une exception — ce contrôle garde aussi le chemin
-    réinitialisation (page neutre `reset_blocked.html`).
+    Raises redis.RedisError when Redis is down, like `_is_locked_out`.
     """
     if not ip:
         return False
-    try:
-        attempts = _get_redis().get(f"login_fail_ip:{_network_key(ip)}")
-        return attempts is not None and int(attempts) >= _IP_BLOCK_ATTEMPTS
-    except Exception:
-        logger.warning("Redis indisponible — blocage non vérifiable ; refus (fail-closed)")
-        return True
+    attempts = _get_redis().get(f"login_fail_ip:{_network_key(ip)}")
+    return attempts is not None and int(attempts) >= _IP_BLOCK_ATTEMPTS
+
+
+def _refuse_while_redis_is_down(template: str, **context):
+    """Answer an attempt whose lockout state cannot be read (Redis down)."""
+    logger.error(
+        "Redis indisponible : verrouillage non vérifiable, tentative refusée", exc_info=True
+    )
+    flash(_SERVICE_UNAVAILABLE, "danger")
+    return render_template(template, **context), 503
 
 
 def _record_failed_attempt(email: str, ip: str | None = None) -> None:
@@ -174,7 +171,11 @@ def login():
 
         # MD-2: a locked email or a blocked network address is refused with the
         # exact same generic message as a wrong password — no distinct signal.
-        if _is_ip_blocked(ip) or _is_locked_out(email_input, ip):
+        try:
+            refused = _is_ip_blocked(ip) or _is_locked_out(email_input, ip)
+        except redis.RedisError:
+            return _refuse_while_redis_is_down("auth/login.html", form=form)
+        if refused:
             # Still a failed attempt: an address hammering a locked account
             # moves towards its own block.
             _record_failed_attempt(email_input, ip)
@@ -595,10 +596,14 @@ def reset_password(token: str):
     # fournis ; aucune information sur l'existence du compte) et lien vers la
     # page de connexion. Le refus est placé AVANT le UPDATE : ni mot de passe
     # changé, ni session fermée, ni compteur effacé.
-    if _is_ip_blocked(effective_client_ip()):
+    form = ResetPasswordForm()
+    try:
+        blocked = _is_ip_blocked(effective_client_ip())
+    except redis.RedisError:
+        return _refuse_while_redis_is_down("auth/reset_password.html", form=form)
+    if blocked:
         return render_template("auth/reset_blocked.html")
 
-    form = ResetPasswordForm()
     if form.validate_on_submit():
         # Revue 2026-12-06, troisième passage, correction 1 : consommation
         # atomique — UPDATE conditionnel sur l'empreinte du jeton, même

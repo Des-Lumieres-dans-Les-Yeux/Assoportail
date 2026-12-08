@@ -36,8 +36,10 @@ class Config:
     # Rate limiting (Redis backend shared with Celery)
     RATELIMIT_STORAGE_URI: str = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
     RATELIMIT_DEFAULT: str = "2000 per day;500 per hour"
-    # Spec 2026-12-05-auth-lot1, §7 : un stockage indisponible ne doit jamais
-    # bloquer les requêtes — repli en mémoire + erreurs avalées (journalisées).
+    # Un stockage indisponible ne bloque pas les requêtes : repli en mémoire,
+    # erreurs avalées et journalisées. Le verrouillage de connexion, lui, refuse
+    # (auth/routes.py) : sans Redis il ne compte plus rien, alors que la
+    # limitation de débit garde son repli en mémoire par processus.
     RATELIMIT_SWALLOW_ERRORS: bool = True
     RATELIMIT_IN_MEMORY_FALLBACK_ENABLED: bool = True
 
