@@ -3,9 +3,10 @@
 # pre-push : exécute les linters du repo AVANT le push (parité avec le CI GitHub).
 # Le push est bloqué si un linter échoue. Détecte les layouts :
 #   python : ruff (racine ou backend/)          — check + format --check
-#            ty   (racine ou backend/)          — check (PHASE RAPPORT :
-#                  ne bloque pas tant que le repo a des diagnostics hérités ;
-#                  passer en bloquant après nettoyage, cf. spec 2026-12-04)
+#            ty   (racine ou backend/)          — check (MODE BLOQUANT depuis
+#                  2026-12-08 : les diagnostics herites ont ete absorbes, T1-T4,
+#                  baseline specs/ty-baseline.txt = 0 ; tout nouveau diagnostic
+#                  bloque le push, cf. spec 2026-12-08-ty-plan.md T5)
 #   js/ts  : npm run lint (racine ou frontend/) — si package.json a un script "lint"
 # Repo sans linter détecté : le hook passe silencieusement.
 fail=0
@@ -15,11 +16,12 @@ for d in . backend; do
     (cd "$d" && ruff check . && ruff format --check .) || fail=1
   fi
   if [ -f "$d/pyproject.toml" ] && command -v ty >/dev/null 2>&1; then
-    echo "harness pre-push: ty ($d) — phase rapport"
+    echo "harness pre-push: ty ($d) — bloquant (baseline specs/ty-baseline.txt = 0)"
     tyout=$(cd "$d" && ty check . 2>&1); tyc=$?
     echo "$tyout" | tail -1
     if [ "$tyc" -ne 0 ]; then
-      echo "harness pre-push: ty ($d) : diagnostics présents — phase rapport, à corriger avant l'activation bloquante" >&2
+      echo "harness pre-push: ty ($d) : diagnostics présents — push bloqué (T5, 2026-12-08). Le repo est à 0, tout nouveau diagnostic doit être corrigé, pas ignoré." >&2
+      fail=1
     fi
   fi
 done
