@@ -41,7 +41,7 @@ class AuditAction(enum.StrEnum):
     DELETE = "delete"
 
 
-class AuditLog(db.Model):
+class AuditLog(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Immutable record of state-changing operations on audited models.
 
     Attributes:

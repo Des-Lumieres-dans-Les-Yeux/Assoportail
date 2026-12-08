@@ -91,7 +91,10 @@ class EventOut(_Base):
     location: str | None = None
     website: str | None = None
     volunteer_token: str | None = None
-    created_by_id: int
+    # T4 : FK nullable côté modèle (Event.created_by_id, ON DELETE SET NULL) —
+    # la suppression du compte créateur met la FK à NULL. Contrat nullable
+    # assumé : 200 avec null (avant : ValidationError pydantic → 500).
+    created_by_id: int | None = None
     created_at: datetime
     slots: list[SlotOut] = Field(default_factory=list)
     volunteers: list[VolunteerOut] = Field(default_factory=list)

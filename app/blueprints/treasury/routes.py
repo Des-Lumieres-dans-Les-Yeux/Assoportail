@@ -173,11 +173,12 @@ def edit(transaction_id: int):
         form.tag_ids.data = [t.id for t in transaction.tags]
 
     if form.validate_on_submit():
-        # type/source : SelectField choices+default ; amount : DecimalField
-        # DataRequired — non-None après validate_on_submit().
+        # type/source : SelectField choices+default ; amount/date : DataRequired
+        # — non-None après validate_on_submit().
         assert form.type.data is not None
         assert form.amount.data is not None
         assert form.source.data is not None
+        assert form.date.data is not None
         transaction.type = form.type.data
         transaction.amount = form.amount.data
         transaction.date = form.date.data

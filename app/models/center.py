@@ -33,7 +33,7 @@ class CenterStatus(enum.StrEnum):
     LOST = "lost"
 
 
-class Center(db.Model):
+class Center(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A healthcare center that hosts pinball machines.
 
     Attributes:
@@ -129,7 +129,7 @@ class Center(db.Model):
         return f"<Center {self.name!r} status={self.status.value}>"
 
 
-class CenterContact(db.Model):
+class CenterContact(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A contact person for a partner center.
 
     Attributes:
@@ -163,7 +163,7 @@ class CenterContact(db.Model):
         return f"<CenterContact {self.name!r} center={self.center_id}>"
 
 
-class CenterFeedback(db.Model):
+class CenterFeedback(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A guestbook entry submitted via signed URL.
 
     Usually attached to a Center, but ``center_id`` may be null when the entry
@@ -218,7 +218,7 @@ class CenterFeedback(db.Model):
         return f"<CenterFeedback center={self.center_id} published={self.is_published}>"
 
 
-class InstallationRequest(db.Model):
+class InstallationRequest(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """An installation request submitted by a prospective center.
 
     Attributes:
@@ -281,7 +281,7 @@ class InstallationRequest(db.Model):
         return f"<InstallationRequest center={self.center_name!r} status={self.status}>"
 
 
-class SigningRequest(db.Model):
+class SigningRequest(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A document sent to a center contact for signature.
 
     The center follows a token-based link, downloads the document, and uploads

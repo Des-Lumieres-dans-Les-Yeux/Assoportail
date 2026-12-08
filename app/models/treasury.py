@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
+from datetime import date as date_type
 from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -48,7 +49,7 @@ class TransactionSource(StrEnum):
     MEMBERSHIP = "membership"
 
 
-class Tag(db.Model):
+class Tag(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A label that can be applied to transactions for categorisation.
 
     Attributes:
@@ -71,7 +72,7 @@ class Tag(db.Model):
         return f"<Tag {self.label!r}>"
 
 
-class Transaction(db.Model):
+class Transaction(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A financial transaction (income or expense).
 
     Attributes:
@@ -93,7 +94,7 @@ class Transaction(db.Model):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     type: Mapped[str] = mapped_column(String(10), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    date: Mapped[date] = mapped_column(Date, nullable=False)
+    date: Mapped[date_type] = mapped_column(Date, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     category: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(

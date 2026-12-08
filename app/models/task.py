@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import enum
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Date, DateTime, Enum, ForeignKey, Integer, String, Text
@@ -49,7 +49,7 @@ class TaskSource(enum.StrEnum):
     EVENT = "event"
 
 
-class Task(db.Model):
+class Task(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A work item that can be assigned and tracked.
 
     Attributes:
@@ -65,7 +65,7 @@ class Task(db.Model):
         source_meeting_id: FK to Meeting if source is MEETING (nullable).
         source_center_id: FK to Center if source is CENTER_BREAKDOWN (nullable).
         source_event_id: FK to Event if source is EVENT (nullable).
-        due_date: Deadline (UTC, nullable).
+        due_date: Deadline (date calendaire, nullable).
         completed_at: When the task moved to DONE (UTC, nullable).
         created_at: Creation timestamp (UTC).
         updated_at: Last modification timestamp (UTC).
@@ -115,7 +115,7 @@ class Task(db.Model):
     machine_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("machines.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    due_date: Mapped[datetime | None] = mapped_column(Date, nullable=True)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
@@ -155,7 +155,7 @@ class Task(db.Model):
         return f"<Task {self.title!r} status={self.status.value}>"
 
 
-class TaskComment(db.Model):
+class TaskComment(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A comment thread entry on a Task.
 
     Attributes:

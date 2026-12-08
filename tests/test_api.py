@@ -372,6 +372,25 @@ class TestGetEvent:
         resp = client.get("/api/v1/events/99999", headers=_bearer(events_token))
         assert resp.status_code == 404
 
+    def test_get_event_created_by_null_after_creator_deleted(
+        self, app: Flask, client: FlaskClient, events_token: str
+    ) -> None:
+        """Créateur supprimé (FK ON DELETE SET NULL) → 200, created_by_id null.
+
+        Contrat T4 : EventOut.created_by_id est nullable — avant le
+        correctif, la sérialisation d'un événement orphelin levait une
+        ValidationError pydantic (500).
+        """
+        creator_id = _create_user_with_perms(app, "creator_deleted@test.com", [])
+        eid = _make_event(app, creator_id, "Événement orphelin")
+        with app.app_context():
+            creator = _db.session.get(User, creator_id)
+            _db.session.delete(creator)
+            _db.session.commit()
+        resp = client.get(f"/api/v1/events/{eid}", headers=_bearer(events_token))
+        assert resp.status_code == 200
+        assert resp.get_json()["created_by_id"] is None
+
 
 # ---------------------------------------------------------------------------
 # 6. POST /api/v1/events/<id>/slots

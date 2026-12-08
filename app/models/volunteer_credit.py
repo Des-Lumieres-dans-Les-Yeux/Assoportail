@@ -25,7 +25,7 @@ class VolunteerCreditSource(enum.StrEnum):
     MACHINE_INSTALLATION = "machine_installation"
 
 
-class VolunteerCredit(db.Model):
+class VolunteerCredit(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A block of volunteer time credited to a member.
 
     Unlike event-slot presence (computed on the fly from ``SlotAvailability``),

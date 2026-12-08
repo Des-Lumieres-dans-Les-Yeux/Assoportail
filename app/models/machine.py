@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import enum
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
+from datetime import date as date_type
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -35,7 +36,7 @@ class MaintenanceStatus(enum.StrEnum):
     RESOLVED = "resolved"
 
 
-class Machine(db.Model):
+class Machine(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A pinball machine owned by the association.
 
     Attributes:
@@ -69,10 +70,10 @@ class Machine(db.Model):
         nullable=False,
         default=MachineStatus.STOCK,
     )
-    purchase_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    purchase_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     purchase_price: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     estimated_value: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
-    last_checked_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_checked_at: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     public_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -119,7 +120,7 @@ class Machine(db.Model):
 
         Returns None if there is no activity recorded at all.
         """
-        candidates: list[date] = []
+        candidates: list[date_type] = []
         if self.last_checked_at:
             candidates.append(self.last_checked_at)
         for inst in self.installations:
@@ -131,13 +132,13 @@ class Machine(db.Model):
         if not candidates:
             return None
         most_recent = max(candidates)
-        return (date.today() - most_recent).days
+        return (date_type.today() - most_recent).days
 
     def __repr__(self) -> str:
         return f"<Machine {self.display_name!r} status={self.status.value}>"
 
 
-class MachineInstallation(db.Model):
+class MachineInstallation(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A record of a machine being placed at a center or a member's home.
 
     A machine can only be installed at one location at a time.
@@ -180,8 +181,8 @@ class MachineInstallation(db.Model):
     hosted_by_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    installed_at: Mapped[date] = mapped_column(Date, nullable=False)
-    removed_at: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    installed_at: Mapped[date_type] = mapped_column(Date, nullable=False)
+    removed_at: Mapped[date_type | None] = mapped_column(Date, nullable=True, index=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     web_link: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
@@ -210,7 +211,7 @@ class MachineInstallation(db.Model):
         )
 
 
-class MaintenanceRecord(db.Model):
+class MaintenanceRecord(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A record of maintenance work performed on a machine.
 
     Can be linked to a Task (from a center breakdown report) via
@@ -247,7 +248,7 @@ class MaintenanceRecord(db.Model):
         nullable=False,
         default=MaintenanceStatus.OPEN,
     )
-    date: Mapped[date] = mapped_column(Date, nullable=False)
+    date: Mapped[date_type] = mapped_column(Date, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     cost: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     maintainer_name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -257,7 +258,7 @@ class MaintenanceRecord(db.Model):
     source_task_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    resolved_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    resolved_at: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     resolution_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolved_by_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True

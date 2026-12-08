@@ -50,7 +50,7 @@ class PublishLogStatus(StrEnum):
 # ---------------------------------------------------------------------------
 
 
-class SocialAccount(db.Model):
+class SocialAccount(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A connected social-media or blog account.
 
     Credentials are stored encrypted with MultiFernet, following the same
@@ -101,7 +101,7 @@ class SocialAccount(db.Model):
 # ---------------------------------------------------------------------------
 
 
-class SocialPost(db.Model):
+class SocialPost(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A post to be published across one or more social platforms.
 
     Attributes:
@@ -183,7 +183,7 @@ class SocialPost(db.Model):
 # ---------------------------------------------------------------------------
 
 
-class SocialPostImage(db.Model):
+class SocialPostImage(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """An image attached to a social post.
 
     Stores the original file reference and per-platform crop coordinates.
@@ -243,7 +243,7 @@ class SocialPostImage(db.Model):
 # ---------------------------------------------------------------------------
 
 
-class SocialPostProcessedImage(db.Model):
+class SocialPostProcessedImage(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A cropped and resized image variant for a specific platform.
 
     Generated server-side by the Celery image-processing task.
@@ -288,7 +288,7 @@ class SocialPostProcessedImage(db.Model):
 # ---------------------------------------------------------------------------
 
 
-class SocialPublishLog(db.Model):
+class SocialPublishLog(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Records the result of publishing a post to a specific platform.
 
     Attributes:

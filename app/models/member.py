@@ -45,7 +45,7 @@ class MembershipStatus(enum.StrEnum):
     EXPIRED = "expired"
 
 
-class Membership(db.Model):
+class Membership(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Annual association membership record.
 
     Attributes:

@@ -52,7 +52,7 @@ class EventStatus(enum.StrEnum):
     CANCELLED = "cancelled"
 
 
-class Event(db.Model):
+class Event(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """An association event (installation day, fundraiser, etc.).
 
     Attributes:
@@ -199,7 +199,7 @@ class ExpenseType(enum.StrEnum):
     OTHER = "other"
 
 
-class Expense(db.Model):
+class Expense(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A reimbursable expense submitted by a member for an event.
 
     Attributes:
@@ -262,7 +262,7 @@ class CashEntryType(enum.StrEnum):
     OTHER = "other"
 
 
-class CashBox(db.Model):
+class CashBox(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Cash box opened for an event to track on-site cash flow.
 
     Attributes:
@@ -325,7 +325,7 @@ class CashBox(db.Model):
         return f"<CashBox event={self.event_id} open={not self.is_closed}>"
 
 
-class CashEntry(db.Model):
+class CashEntry(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A single cash transaction recorded against an open cashbox.
 
     Attributes:
@@ -362,7 +362,7 @@ class CashEntry(db.Model):
         return f"<CashEntry {self.amount}€ type={self.type}>"
 
 
-class EventMachine(db.Model):
+class EventMachine(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Association between an Event and a Machine brought to that event.
 
     Attributes:
@@ -411,7 +411,7 @@ class SlotAvailabilityStatus(enum.StrEnum):
     MAYBE = "maybe"
 
 
-class EventSlot(db.Model):
+class EventSlot(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A named time window within an event (e.g. Sat 9h–14h, Sun 10h–16h).
 
     Attributes:
@@ -466,7 +466,7 @@ class EventSlot(db.Model):
         return f"<EventSlot event={self.event_id} date={self.slot_date}>"
 
 
-class SlotAvailability(db.Model):
+class SlotAvailability(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A member's declared availability for a specific EventSlot.
 
     Composite PK on (slot_id, user_id) — one row per member per slot.
@@ -511,7 +511,7 @@ class SlotAvailability(db.Model):
         )
 
 
-class EventVolunteer(db.Model):
+class EventVolunteer(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A non-member volunteer who accessed an event via a public token link.
 
     Flow: volunteer enters name + email via the event's volunteer link.
@@ -544,7 +544,7 @@ class EventVolunteer(db.Model):
         return f"<EventVolunteer {self.name!r} event={self.event_id}>"
 
 
-class VolunteerSlotAvailability(db.Model):
+class VolunteerSlotAvailability(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A volunteer's registration for a specific EventSlot."""
 
     __tablename__ = "volunteer_slot_availabilities"
@@ -580,7 +580,7 @@ class VolunteerSlotAvailability(db.Model):
         return f"<VolunteerSlotAvailability slot={self.slot_id} vol={self.volunteer_id}>"
 
 
-class EventDate(db.Model):
+class EventDate(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A specific day on which a non-consecutive event takes place.
 
     Only populated when an event spans non-consecutive dates.

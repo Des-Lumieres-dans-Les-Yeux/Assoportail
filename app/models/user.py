@@ -69,7 +69,7 @@ class TotpSecretError(RuntimeError):
     """
 
 
-class User(UserMixin, db.Model):
+class User(UserMixin, db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """An association member who can authenticate to the portal.
 
     Attributes:

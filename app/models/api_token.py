@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 
-class ApiToken(db.Model):
+class ApiToken(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A long-lived Bearer token tied to a User account.
 
     Only the SHA-256 hash of the token is stored; the plaintext is shown

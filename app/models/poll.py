@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 
-class Poll(db.Model):
+class Poll(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     __tablename__ = "polls"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -73,7 +73,7 @@ class Poll(db.Model):
         return len({v.user_id for v in self.votes})
 
 
-class PollOption(db.Model):
+class PollOption(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     __tablename__ = "poll_options"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -93,7 +93,7 @@ class PollOption(db.Model):
         return len(self.votes)
 
 
-class PollVote(db.Model):
+class PollVote(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     __tablename__ = "poll_votes"
     __table_args__ = (UniqueConstraint("poll_id", "user_id", "option_id"),)
 

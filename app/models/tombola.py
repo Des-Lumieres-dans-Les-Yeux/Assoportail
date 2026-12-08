@@ -25,7 +25,7 @@ tombola_documents = Table(
 )
 
 
-class Tombola(db.Model):
+class Tombola(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     __tablename__ = "tombolas"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -82,7 +82,7 @@ class Tombola(db.Model):
         return f"<Tombola {self.name!r}>"
 
 
-class TombolaTicket(db.Model):
+class TombolaTicket(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     __tablename__ = "tombola_tickets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

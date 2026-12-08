@@ -43,7 +43,7 @@ class MatchMode(StrEnum):
     ANY = "any"
 
 
-class InboundEmail(db.Model):
+class InboundEmail(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """An email imported from the association's Gmail inbox.
 
     Attributes:
@@ -102,7 +102,7 @@ class InboundEmail(db.Model):
         return f"<InboundEmail {self.gmail_message_id!r} from={self.sender!r}>"
 
 
-class EmailRule(db.Model):
+class EmailRule(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A conditional rule that auto-processes inbound emails.
 
     Conditions and actions are stored as JSON lists.
@@ -155,7 +155,7 @@ class EmailRule(db.Model):
         return f"<EmailRule {self.name!r} active={self.is_active}>"
 
 
-class EmailRuleLog(db.Model):
+class EmailRuleLog(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Records which rules were applied to an inbound email.
 
     Attributes:
@@ -184,7 +184,7 @@ class EmailRuleLog(db.Model):
     email: Mapped[InboundEmail] = relationship("InboundEmail", foreign_keys=[email_id])
 
 
-class GoogleAppCredentials(db.Model):
+class GoogleAppCredentials(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Single-row table holding the Google OAuth2 app credentials (client_id/secret).
 
     The credentials.json content is stored here so the bureau can upload it
@@ -210,7 +210,7 @@ class GoogleAppCredentials(db.Model):
         return f"<GoogleAppCredentials updated={self.updated_at}>"
 
 
-class GmailToken(db.Model):
+class GmailToken(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Single-row table holding the encrypted Gmail OAuth2 token.
 
     Only one row (id=1) should ever exist.

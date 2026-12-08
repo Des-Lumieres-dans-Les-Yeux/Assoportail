@@ -32,7 +32,7 @@ meeting_tasks = Table(
 )
 
 
-class Meeting(db.Model):
+class Meeting(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A bureau or general assembly meeting.
 
     Attributes:

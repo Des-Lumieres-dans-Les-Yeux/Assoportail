@@ -37,7 +37,7 @@ class BounceType(StrEnum):
     SOFT = "soft"
 
 
-class MailingCampaign(db.Model):
+class MailingCampaign(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """An email campaign sent to a filtered subset of users.
 
     Attributes:
@@ -94,7 +94,7 @@ class MailingCampaign(db.Model):
         return f"<MailingCampaign {self.name!r} status={self.status}>"
 
 
-class MailingRecipient(db.Model):
+class MailingRecipient(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """One recipient entry for a mailing campaign.
 
     Attributes:

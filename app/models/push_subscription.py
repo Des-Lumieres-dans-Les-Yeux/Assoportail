@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.extensions import db
 
 
-class PushSubscription(db.Model):
+class PushSubscription(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """A browser's Web Push subscription linked to a portal user.
 
     Each row represents one browser/device where the user has granted

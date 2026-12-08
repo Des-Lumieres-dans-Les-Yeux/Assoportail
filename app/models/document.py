@@ -94,7 +94,7 @@ task_documents = make_document_junction_table("task_documents", "task_id", "task
 # ---------------------------------------------------------------------------
 
 
-class Document(db.Model):
+class Document(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """An uploaded file (image, video, PDF, contract, etc.).
 
     Attributes:

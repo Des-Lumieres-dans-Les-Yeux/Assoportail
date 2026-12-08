@@ -216,14 +216,15 @@ def edit(task_id: int):
         # MD-4 : priority/status validés par SelectField choices+default —
         # construction explicite des enums (StrEnum, écriture DB identique à
         # la str) ; coerce=int sur les FK (le membre « str » des stubs est du
-        # bruit) ; due_date : la colonne Date stocke des date mais le modèle
-        # annote Mapped[datetime] — incohérence signalée en T4, cast no-op.
+        # bruit) ; due_date : DateField produit des date, annotation du modèle
+        # corrigée en Mapped[date | None] en T4 (colonne Date) — cast no-op T3
+        # retiré.
         assert form.priority.data is not None
         assert form.status.data is not None
         task.priority = TaskPriority(form.priority.data)
         task.status = TaskStatus(form.status.data)
         task.assigned_to_id = cast("int | None", form.assigned_to_id.data or None)
-        task.due_date = cast("datetime | None", form.due_date.data)
+        task.due_date = form.due_date.data
         task.source_event_id = cast("int | None", form.source_event_id.data or None)
 
         if task.source == TaskSource.MANUAL and task.source_event_id:

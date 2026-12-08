@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.extensions import db
 
 
-class AssociationConfig(db.Model):
+class AssociationConfig(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     """Singleton row storing the association's legal identity for document generation.
 
     There is always exactly one row (id=1). Use ``AssociationConfig.get()``
