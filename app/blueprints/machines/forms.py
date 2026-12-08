@@ -77,6 +77,9 @@ class MachineForm(FlaskForm):
         validators=[Optional(), NumberRange(min=0, message="Le montant doit être positif.")],
     )
     notes = TextAreaField("Notes", validators=[Optional(), Length(max=2000)])
+    # Champ libre sans validation métier ; borne 2000 caractères côté
+    # formulaire uniquement (la colonne DB est un Text sans limite).
+    soutien = TextAreaField("Soutien", validators=[Optional(), Length(max=2000)])
 
 
 class InstallMachineForm(FlaskForm):

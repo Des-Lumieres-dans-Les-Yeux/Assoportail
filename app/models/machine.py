@@ -48,6 +48,9 @@ class Machine(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
         status: Operational state.
         last_checked_at: Date of last operational check (reset by "machine OK" button).
         notes: Internal notes (nullable).
+        soutien: Free-text support/recognition note (nullable, max 2000 chars
+            form-side; DB column is unbounded Text). Shown on the machine sheet
+            and in the centers-map Leaflet popup.
         public_token: Permanent secret used by the QR codes stuck on the machine
             (breakdown + guestbook). Immutable so the printed sticker never has to
             be reissued when the machine moves between centers.
@@ -75,6 +78,7 @@ class Machine(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     estimated_value: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     last_checked_at: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    soutien: Mapped[str | None] = mapped_column(Text, nullable=True)
     public_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

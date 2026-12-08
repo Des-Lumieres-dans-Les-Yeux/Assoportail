@@ -109,6 +109,11 @@
       <span class="text-muted">Valeur estimée</span><span>{{ "%.2f"|format(machine.estimated_value) }} €</span>
     </li>
     {% endif %}
+    {% if machine.soutien %}
+    <li class="list-group-item d-flex justify-content-between">
+      <span class="text-muted">Soutien</span><span>{{ machine.soutien }}</span>
+    </li>
+    {% endif %}
   </ul>
   {% if machine.notes %}
   <p class="text-muted mt-2 fst-italic">{{ machine.notes }}</p>

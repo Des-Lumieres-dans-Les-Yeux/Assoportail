@@ -23,6 +23,7 @@
         .popup-link { margin-top: 8px; font-size: 0.85em; }
         .popup-link a { color: #1e40af; font-weight: 600; text-decoration: none; }
         .popup-link a:hover { text-decoration: underline; }
+        .popup-soutien { font-size: 0.85em; color: #475569; margin-top: 4px; }
     </style>
 </head>
 <body>
@@ -74,6 +75,7 @@
                         <div class="popup-city">${esc(center.city)} (${esc(center.zip_code)})</div>
                         ${meta.length ? `<div style="font-size: 0.85em; color: #475569; margin-bottom: 8px;">${esc(meta.join(' • '))}</div>` : ''}
                         <div class="popup-badge">🕹️ ${esc(center.machine_name)}</div>
+                        ${center.machine_soutien ? `<div class="popup-soutien">🤝 Soutien : ${center.machine_soutien}</div>` : ''}
                         ${installLink ? `<div class="popup-link"><a href="${esc(installLink)}" target="_blank" rel="noopener">📝 Billet du blog</a></div>` : ''}
                         ${centerLink ? `<div class="popup-link"><a href="${esc(centerLink)}" target="_blank" rel="noopener">🔗 Lien web du centre</a></div>` : ''}
                     </div>
