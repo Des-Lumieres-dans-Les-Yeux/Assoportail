@@ -147,7 +147,7 @@ class HelloAssoClient:
         Raises:
             httpx.HTTPStatusError: On non-2xx API responses.
         """
-        params: dict[str, object] = {
+        params: dict[str, int | str] = {
             "pageIndex": page_index,
             "pageSize": page_size,
             "formType": "Membership",

@@ -1,7 +1,9 @@
 """Events blueprint routes — list, detail, create, edit, attendees, expenses, cashbox."""
 
-from datetime import UTC, date, datetime, timedelta
+from collections.abc import Sequence
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import cast
 
 from flask import Response, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -267,7 +269,12 @@ def slots_json(event_id: int):
         for va in slot.volunteer_availabilities:
             if not va.volunteer.confirmed:
                 continue
-            entry = {"name": f"{va.volunteer.name} (bénévole)", "comment": ""}
+            # dict[str, int | str] : forme des entrées des listes ci-dessus
+            # (celles-ci contiennent « id » en int).
+            entry: dict[str, int | str] = {
+                "name": f"{va.volunteer.name} (bénévole)",
+                "comment": "",
+            }
             if va.status.value == "present":
                 present.append(entry)
             elif va.status.value == "maybe":
@@ -335,6 +342,8 @@ def create():
 
     if form.validate_on_submit():
         end = form.end_date.data
+        # DataRequired sur event_date : non-None après validate_on_submit().
+        assert form.event_date.data is not None
         event = Event(
             title=form.title.data.strip(),
             description=(form.description.data or "").strip() or None,
@@ -382,6 +391,10 @@ def edit(event_id: int):
 
     if form.validate_on_submit():
         end = form.end_date.data
+        # SelectField choices+default : data ∈ choices (str non-None) ;
+        # DataRequired sur event_date — garantis après validate_on_submit().
+        assert form.status.data is not None
+        assert form.event_date.data is not None
         event.title = form.title.data.strip()
         event.description = (form.description.data or "").strip() or None
         event.status = form.status.data
@@ -823,7 +836,8 @@ def join(event_id: int):
         abort(404)
 
     if current_user not in event.attendees:
-        event.attendees.append(current_user)
+        # @login_required : current_user est un User authentifié.
+        event.attendees.append(cast("User", current_user))
         db.session.commit()
         flash("Vous êtes inscrit à cet événement.", "success")
     return redirect(url_for("events.detail", event_id=event_id))
@@ -838,7 +852,8 @@ def leave(event_id: int):
         abort(404)
 
     if current_user in event.attendees:
-        event.attendees.remove(current_user)
+        # @login_required : current_user est un User authentifié.
+        event.attendees.remove(cast("User", current_user))
         db.session.commit()
         flash("Vous vous êtes désinscrit de cet événement.", "success")
     return redirect(url_for("events.detail", event_id=event_id))
@@ -979,9 +994,13 @@ def edit_slot(event_id: int, slot_id: int):
 
     form = EventSlotForm()
     if form.validate_on_submit():
+        # DataRequired sur slot_date ; TimeField Optional() → time | None.
+        # Le membre « datetime » du stub est du bruit : TimeField produit des
+        # time à l'exécution (vérifié wtforms).
+        assert form.slot_date.data is not None
         slot.slot_date = form.slot_date.data
-        slot.start_time = form.start_time.data
-        slot.end_time = form.end_time.data
+        slot.start_time = cast("time | None", form.start_time.data)
+        slot.end_time = cast("time | None", form.end_time.data)
         slot.label = (form.label.data or "").strip() or None
         db.session.commit()
         flash("Créneau modifié.", "success")
@@ -1066,6 +1085,8 @@ def set_availability(event_id: int, slot_id: int):
             slot_id,
             options=[selectinload(EventSlot.availabilities).selectinload(SlotAvailability.user)],
         )
+        # MD-12 : slot déjà récupéré et gardé non-None plus haut, même session.
+        assert slot is not None
 
     my_avail = slot.availability_for(current_user.id)
 
@@ -1387,7 +1408,7 @@ def _make_ics_vevent(event: Event, day: date | None):  # -> icalendar.Event
     return e
 
 
-def _build_ics_calendar(events: list):  # -> icalendar.Calendar
+def _build_ics_calendar(events: Sequence):  # -> icalendar.Calendar
     """Build an icalendar.Calendar from a list of Event objects.
 
     For events with non-consecutive EventDate rows, one VEVENT is emitted per day.
@@ -1443,7 +1464,7 @@ def _get_volunteer(personal_token: str) -> EventVolunteer | None:
 
 def _load_event_for_volunteer(event_id: int) -> Event:
     """Eagerly load event with slots, volunteer availabilities, docs."""
-    return db.session.get(
+    event = db.session.get(
         Event,
         event_id,
         options=[
@@ -1458,6 +1479,10 @@ def _load_event_for_volunteer(event_id: int) -> Event:
             selectinload(Event.documents),
         ],
     )
+    # MD-9 : le portail bénévole n'atteint ses routes qu'avec un token valide
+    # rattaché à l'événement ; AttributeError→AssertionError, même domaine (500).
+    assert event is not None
+    return event
 
 
 @bp.route("/<int:event_id>/volunteer-link", methods=["POST"])
@@ -1630,6 +1655,9 @@ def volunteer_upload_media(personal_token: str):
         abort(403)
 
     event = db.session.get(Event, volunteer.event_id)
+    # MD-12 : l'événement est celui du token bénévole (validé juste au-dessus) ;
+    # AttributeError→AssertionError → 500, même domaine d'échec.
+    assert event is not None
     back = url_for("events.volunteer_portal", personal_token=personal_token)
 
     max_video = current_app.config["MAX_UPLOAD_VOLUNTEER_VIDEO"]

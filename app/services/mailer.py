@@ -416,7 +416,10 @@ def _attach_files(msg: MIMEMultipart, attachments: list[tuple[str, bytes]]) -> N
         mime_type = mimetypes.guess_type(safe_filename)[0]
         if mime_type and not mime_type.startswith("application/"):
             main_type, _, sub_type = mime_type.partition("/")
-            part: MIMEBase = MIMEBase(main_type, sub_type, {"Name": safe_filename})
+            # kwarg Name= : la signature stdlib est (maj, sous, *, policy, **params) ;
+            # le dict positionnel levait TypeError (bug larvé T3, .txt et autres
+            # non-application/*) — cohérent avec la branche MIMEApplication ci-dessous.
+            part: MIMEBase = MIMEBase(main_type, sub_type, Name=safe_filename)
             part.set_payload(data)
             encoders.encode_base64(part)
         elif mime_type:

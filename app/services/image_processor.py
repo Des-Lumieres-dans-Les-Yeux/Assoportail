@@ -83,13 +83,13 @@ def process_image(
 
     # Resize
     if target_h > 0:
-        img = img.resize((target_w, target_h), Image.LANCZOS)
+        img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
     else:
         # Proportional resize (gallery variant)
         if img.width > target_w:
             ratio = target_w / img.width
             new_h = int(img.height * ratio)
-            img = img.resize((target_w, new_h), Image.LANCZOS)
+            img = img.resize((target_w, new_h), Image.Resampling.LANCZOS)
 
     # Output as JPEG
     if img.mode == "RGBA":

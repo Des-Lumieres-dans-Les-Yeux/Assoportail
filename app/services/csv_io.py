@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Sequence
 from typing import Any
 
 from wtforms import Form, StringField
@@ -49,7 +50,7 @@ MACHINE_EXPORT_FIELDS = [
 MACHINE_IMPORT_FIELDS = MACHINE_EXPORT_FIELDS  # same columns expected on import
 
 
-def export_machines_csv(machines: list[Any]) -> str:
+def export_machines_csv(machines: Sequence[Any]) -> str:
     """Serialize a list of Machine objects to a CSV string."""
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=MACHINE_EXPORT_FIELDS, lineterminator="\n")
@@ -154,7 +155,7 @@ CENTER_EXPORT_FIELDS = [
 CENTER_IMPORT_FIELDS = CENTER_EXPORT_FIELDS
 
 
-def export_centers_csv(centers: list[Any]) -> str:
+def export_centers_csv(centers: Sequence[Any]) -> str:
     """Serialize a list of Center objects (with contacts) to a CSV string.
 
     Each center may produce multiple rows if it has multiple contacts.
@@ -284,7 +285,7 @@ MEMBER_EXPORT_FIELDS = [
 MEMBER_IMPORT_FIELDS = MEMBER_EXPORT_FIELDS
 
 
-def export_members_csv(members: list[Any]) -> str:
+def export_members_csv(members: Sequence[Any]) -> str:
     """Serialize a list of User objects to a CSV string."""
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=MEMBER_EXPORT_FIELDS, lineterminator="\n")

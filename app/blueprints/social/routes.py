@@ -7,6 +7,7 @@ import logging
 import os
 import secrets
 from datetime import UTC, date, datetime
+from typing import cast
 from urllib.parse import quote
 
 from flask import abort, current_app, flash, redirect, render_template, request, url_for
@@ -188,7 +189,11 @@ def edit(post_id: int):
         post.title = form.title.data.strip()
         post.body_html = form.body_html.data
         post.body_text = _html_to_text(form.body_html.data)
-        post.platforms = form.platforms.data or []
+        # SelectMultipleField → list[str] à l'exécution ; les membres None/str
+        # des stubs sont du bruit.
+        post.platforms = cast("list[str]", form.platforms.data or [])
+        # SelectField choices+default : data ∈ choices après validation.
+        assert form.instagram_format.data is not None
         post.instagram_format = form.instagram_format.data
 
         if form.scheduled_at.data:

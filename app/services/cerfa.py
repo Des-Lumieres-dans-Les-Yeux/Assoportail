@@ -27,7 +27,7 @@ import textwrap
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from app.models.config import AssociationConfig
 
@@ -144,7 +144,9 @@ def _overlay_text(
     font = bbox = None
     for _ in range(4):  # shrink to fit the box width
         font = ImageFont.truetype(str(FONT_PATH), max(1, round(font_pt * s)))
-        bbox = font.getbbox(text)
+        # cast : les stubs annoncent tuple[float, ...] mais getbbox renvoie des
+        # int à l'exécution (vérifié Pillow 13) — Image.new refuse les floats.
+        bbox = cast("tuple[int, int, int, int]", font.getbbox(text))
         text_w_pt = (bbox[2] - bbox[0]) / s
         if text_w_pt <= box_w - 2 * pad or font_pt <= 5:
             break
@@ -165,7 +167,8 @@ def _overlay_check(writer, page_idx: int, rect):
     side = min(x1 - x0, y1 - y0)
     s = _TEXT_SUPERSAMPLE
     font = ImageFont.truetype(str(FONT_PATH), max(1, round(side * 0.9 * s)))
-    bx0, by0, bx1, by1 = font.getbbox("X")
+    # cast : voir plus haut — getbbox renvoie des int à l'exécution.
+    bx0, by0, bx1, by1 = cast("tuple[int, int, int, int]", font.getbbox("X"))
     img = Image.new("RGB", (max(1, bx1 - bx0 + 2), max(1, by1 - by0 + 2)), (255, 255, 255))
     ImageDraw.Draw(img).text((1 - bx0, 1 - by0), "X", font=font, fill=(0, 0, 0))
     overlay, pw, ph = _image_overlay_page(img)

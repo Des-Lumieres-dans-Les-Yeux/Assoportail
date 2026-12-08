@@ -690,7 +690,11 @@ def edit(center_id: int):
         center.address = new_address
         center.city = new_city
         center.zip_code = new_zip
-        center.status = form.status.data
+        # SelectField choices+default : data ∈ choices après validation.
+        # MD-4(2) : construction explicite de l'enum — StrEnum + values_callable,
+        # écriture DB identique à la str d'origine.
+        assert form.status.data is not None
+        center.status = CenterStatus(form.status.data)
         center.pathology = form.pathology.data or None
         center.target_audience = form.target_audience.data or None
         center.opening_hours = (form.opening_hours.data or "").strip() or None
@@ -848,10 +852,18 @@ def generate_breakdown_link(center_id: int):
 # ---------------------------------------------------------------------------
 
 
+def _token_route_key() -> str:
+    """Clé flask-limiter des routes publiques à token : IP cliente + token.
+
+    view_args est toujours renseigné ici (le routage est résolu avant que
+    flask-limiter n'appelle key_func) ; ``.get`` défaut "" sinon, comme avant.
+    """
+    assert request.view_args is not None
+    return f"{request.remote_addr}:{request.view_args.get('token', '')}"
+
+
 @bp.route("/feedback/<token>", methods=["GET", "POST"])
-@limiter.limit(
-    "5 per hour", key_func=lambda: f"{request.remote_addr}:{request.view_args.get('token', '')}"
-)
+@limiter.limit("5 per hour", key_func=_token_route_key)
 def submit_feedback(token: str):
     """Public feedback form, identified by a permanent DB-stored token.
 
@@ -1124,6 +1136,8 @@ def _ensure_center_feedback_token(center: Center) -> str:
     if not center.feedback_token:
         center.feedback_token = secrets.token_urlsafe(32)
         db.session.commit()
+    # token_urlsafe(32) n'est jamais vide.
+    assert center.feedback_token is not None
     return center.feedback_token
 
 
@@ -1132,6 +1146,8 @@ def _ensure_center_breakdown_token(center: Center) -> str:
     if not center.breakdown_token:
         center.breakdown_token = secrets.token_urlsafe(32)
         db.session.commit()
+    # token_urlsafe(32) n'est jamais vide.
+    assert center.breakdown_token is not None
     return center.breakdown_token
 
 
@@ -1248,6 +1264,8 @@ def send_documents(center_id: int):
     sent = 0
     for contact in contacts_with_email:
         try:
+            # contact.email filtré non-None à la construction de contacts_with_email.
+            assert contact.email is not None
             if send_center_documents_email(
                 to_email=contact.email,
                 contact_name=contact.name,
@@ -1279,6 +1297,8 @@ def _captcha_token(a: int, b: int, ts: int) -> str:
     key = current_app.secret_key
     if isinstance(key, str):
         key = key.encode()
+    # Config.SECRET_KEY est toujours une str (valeur par défaut dans app/config.py).
+    assert key is not None
     msg = f"{a},{b},{ts}".encode()
     return _hmac.new(key, msg, hashlib.sha256).hexdigest()
 
@@ -1537,6 +1557,8 @@ def create_signing_request(center_id: int):
 
         for contact in contacts_with_email:
             try:
+                # contact.email filtré non-None à la construction de contacts_with_email.
+                assert contact.email is not None
                 send_signing_request_email(
                     to_email=contact.email,
                     contact_name=contact.name,
@@ -1577,9 +1599,7 @@ def cancel_signing_request(center_id: int, req_id: int):
 
 
 @bp.route("/sign/<token>", methods=["GET", "POST"])
-@limiter.limit(
-    "10 per hour", key_func=lambda: f"{request.remote_addr}:{request.view_args.get('token', '')}"
-)
+@limiter.limit("10 per hour", key_func=_token_route_key)
 def sign_document(token: str):
     """Public page: download the document and upload the signed copy."""
     req = db.session.scalars(db.select(SigningRequest).where(SigningRequest.token == token)).first()
@@ -1587,6 +1607,8 @@ def sign_document(token: str):
         abort(403)
 
     center = db.session.get(Center, req.center_id)
+    # MD-2 : req.center_id est une FK non nullable — le centre existe toujours.
+    assert center is not None
 
     if request.method == "POST":
         if req.status == SigningStatus.COMPLETED:
@@ -1680,9 +1702,7 @@ def sign_document(token: str):
 
 
 @bp.route("/sign/<token>/document")
-@limiter.limit(
-    "30 per hour", key_func=lambda: f"{request.remote_addr}:{request.view_args.get('token', '')}"
-)
+@limiter.limit("30 per hour", key_func=_token_route_key)
 def sign_document_download(token: str):
     """Public download of the document to sign, authorised by the signing token."""
     from flask import send_file

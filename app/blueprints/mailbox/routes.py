@@ -356,6 +356,10 @@ def edit_rule(rule_id: int):
         else:
             rule.name = name
             rule.is_active = form.is_active.data
+            # IntegerField : vide → validation échouée, absent → défaut 10
+            # (vérifié wtforms) ; SelectField choices+default → data ∈ choices.
+            assert form.priority.data is not None
+            assert form.match_mode.data is not None
             rule.priority = form.priority.data
             rule.match_mode = form.match_mode.data
             rule.conditions = json.loads(form.conditions.data)

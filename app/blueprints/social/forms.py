@@ -80,7 +80,7 @@ class ImageUploadForm(FlaskForm):
 class ImageCropForm(FlaskForm):
     """Form for saving crop coordinates (HTMX/JSON)."""
 
-    class Meta:
+    class Meta(FlaskForm.Meta):
         csrf = False  # Called via HTMX with X-CSRFToken header
 
     crop_data = TextAreaField("Crop data JSON", validators=[DataRequired()])

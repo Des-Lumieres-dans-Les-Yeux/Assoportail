@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC
 
 from flask import abort, flash, redirect, render_template, request, url_for
@@ -92,9 +93,11 @@ def preview(campaign_id: int):
 
     # ── Load recipient candidates ──────────────────────────────────────────────
 
-    members: list[User] = []
-    centers: list = []
-    tombola_participants: list[TombolaTicket] = []  # one row per unique email
+    # Sequence : .all() renvoie un Sequence ; consommation en lecture seule
+    # (indexation + itération), aucun opérateur de liste mutation.
+    members: Sequence[User] = []
+    centers: Sequence = []
+    tombola_participants: Sequence[TombolaTicket] = []  # one row per unique email
 
     if preview_mode in ("members", "both"):
         members = db.session.scalars(

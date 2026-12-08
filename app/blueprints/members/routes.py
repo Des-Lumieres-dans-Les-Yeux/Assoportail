@@ -1,6 +1,7 @@
 """Members blueprint routes — member management and member profile."""
 
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from flask import Response, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -27,6 +28,7 @@ from app.models.user import (
     MEMBER_DEFAULT_PERMISSIONS,
     MEMBER_EXCLUDED_PERMISSIONS,
     User,
+    UserGender,
     UserRole,
 )
 from app.services.csv_io import export_members_csv, parse_members_csv
@@ -591,7 +593,9 @@ def create():
         email = form.email.data.strip().lower()
         existing = db.session.execute(db.select(User).filter_by(email=email)).scalar_one_or_none()
         if existing:
-            form.email.errors.append("Cette adresse email est déjà utilisée.")
+            # MD-1 : errors est une list au runtime après validate() (wtforms
+            # core.py:215) ; les stubs élargissent vers tuple[()].
+            cast("list[str]", form.email.errors).append("Cette adresse email est déjà utilisée.")
         else:
             user = User(
                 email=email,
@@ -663,7 +667,10 @@ def edit(user_id: int):
                 db.select(User).filter_by(email=new_email)
             ).scalar_one_or_none()
             if conflict:
-                form.email.errors.append("Cette adresse email est déjà utilisée.")
+                # MD-1 : errors est une list au runtime après validate() (wtforms).
+                cast("list[str]", form.email.errors).append(
+                    "Cette adresse email est déjà utilisée."
+                )
                 return render_template(
                     "members/form.html",
                     form=form,
@@ -675,12 +682,19 @@ def edit(user_id: int):
         user.first_name = form.first_name.data.strip()
         user.last_name = form.last_name.data.strip()
         user.email = new_email
-        user.role = form.role.data
-        user.gender = form.gender.data
+        # MD-4(2) : SelectField choices fermés → data ∈ choices après
+        # validate_on_submit (None échoue la validation — vérifié wtforms) ;
+        # construction explicite des enums (StrEnum — écriture DB identique).
+        assert form.role.data is not None
+        assert form.gender.data is not None
+        user.role = UserRole(form.role.data)
+        user.gender = UserGender(form.gender.data)
         user.phone = (form.phone.data or "").strip() or None
         user.address = (form.address.data or "").strip() or None
         user.is_active = form.is_active.data
-        user.permissions = form.permissions.data or []
+        # MultiCheckboxField → list[str] à l'exécution ; le membre « str » du
+        # stub est du bruit.
+        user.permissions = cast("list[str]", form.permissions.data or [])
         db.session.commit()
         flash("Profil mis à jour.", "success")
         return redirect(url_for("members.detail", user_id=user.id))
@@ -908,7 +922,10 @@ def edit_profile():
                 db.select(User).filter_by(email=new_email)
             ).scalar_one_or_none()
             if conflict:
-                form.email.errors.append("Cette adresse email est déjà utilisée.")
+                # MD-1 : errors est une list au runtime après validate() (wtforms).
+                cast("list[str]", form.email.errors).append(
+                    "Cette adresse email est déjà utilisée."
+                )
                 return render_template("members/profile_edit.html", form=form)
 
         current_user.first_name = form.first_name.data.strip()
@@ -991,7 +1008,9 @@ def create_api_token():
     """Generate a new API token for the current user."""
     form = ApiTokenCreateForm()
     if form.validate_on_submit():
-        expires_days = form.expires_days.data
+        # coerce=lambda x: int(x) if x else None : expires_days est int | None à
+        # l'exécution ; les stubs SelectField ignorent coerce et annoncent str.
+        expires_days = cast("int | None", form.expires_days.data)
         expires_at = datetime.now(UTC) + timedelta(days=expires_days) if expires_days else None
         plaintext, token = ApiToken.generate(
             name=form.name.data,

@@ -205,7 +205,7 @@ class AvailabilityForm(FlaskForm):
 class VolunteerIdentityForm(FlaskForm):
     """Public form for a volunteer to register with name + email."""
 
-    class Meta:
+    class Meta(FlaskForm.Meta):
         csrf = False
 
     name = StringField(
@@ -222,7 +222,7 @@ class VolunteerIdentityForm(FlaskForm):
 class VolunteerAvailabilityForm(FlaskForm):
     """Public form for a volunteer to register on a slot."""
 
-    class Meta:
+    class Meta(FlaskForm.Meta):
         csrf = False
 
     status = SelectField(

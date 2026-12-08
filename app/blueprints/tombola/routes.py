@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import secrets
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from flask import abort, current_app, flash, redirect, render_template, request, url_for
@@ -239,6 +240,9 @@ def assign_numbers(tombola_id: int):
         return redirect(url_for("tombola.detail", tombola_id=tombola_id))
 
     rmin, rmax = form.range_min.data, form.range_max.data
+    # NumberRange/IntegerField rejettent None dès validate_on_submit() (wtforms) :
+    # après ce gate, rmin/rmax sont des int garantis.
+    assert rmin is not None and rmax is not None
     if rmin >= rmax:
         flash("Le numéro minimum doit être strictement inférieur au maximum.", "danger")
         return redirect(url_for("tombola.detail", tombola_id=tombola_id))
@@ -483,7 +487,9 @@ def delete_media(tombola_id: int, doc_id: int):
             tombola_documents.c.document_id == doc_id,
         )
     )
-    if result.rowcount == 0:
+    # MD-3 : DELETE renvoie bien un CursorResult (attribut rowcount à
+    # l'exécution) ; les stubs SQLAlchemy élargissent vers Result.
+    if result.rowcount == 0:  # ty: ignore[missing-attribute]
         abort(404)  # doc_id not linked to this tombola — prevent cross-resource deletion
 
     # Capture path info before deleting the row.
@@ -516,7 +522,9 @@ def public(slug: str):
     tombola = db.session.scalar(db.select(Tombola).where(Tombola.slug == slug)) or abort(404)
 
     form = PublicLookupForm()
-    tickets: list[TombolaTicket] = []
+    # Sequence : .all() renvoie un Sequence ; consommation en lecture seule
+    # (itération + render_template), aucun opérateur de liste ici.
+    tickets: Sequence[TombolaTicket] = []
     searched = False
 
     if form.validate_on_submit():

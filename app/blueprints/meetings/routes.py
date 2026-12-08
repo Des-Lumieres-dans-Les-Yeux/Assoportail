@@ -88,6 +88,8 @@ def create():
     form = MeetingForm()
 
     if form.validate_on_submit():
+        # DataRequired sur date : non-None après validate_on_submit().
+        assert form.date.data is not None
         meeting = Meeting(
             title=form.title.data.strip(),
             date=form.date.data.replace(tzinfo=UTC),
@@ -122,6 +124,8 @@ def edit(meeting_id: int):
         form.date.data = meeting.date.replace(tzinfo=None)
 
     if form.validate_on_submit():
+        # DataRequired sur date : non-None après validate_on_submit().
+        assert form.date.data is not None
         meeting.title = form.title.data.strip()
         meeting.date = form.date.data.replace(tzinfo=UTC)
         meeting.location = (form.location.data or "").strip() or None

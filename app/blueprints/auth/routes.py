@@ -6,6 +6,7 @@ import json
 import logging
 import secrets
 from datetime import UTC, datetime
+from typing import cast
 
 import redis
 from flask import abort, current_app, flash, redirect, render_template, request, session, url_for
@@ -470,7 +471,8 @@ def change_password():
         current_user.set_password(form.new_password.data)
         current_user.must_change_password = False
         # MD-3: every other session and every API token of the account is closed.
-        _invalidate_sessions_and_tokens(current_user)
+        # @login_required : current_user est un User authentifié.
+        _invalidate_sessions_and_tokens(cast("User", current_user))
         db.session.commit()
         # The device that made the change stays connected.
         session["session_version"] = current_user.session_version
@@ -594,7 +596,9 @@ def reset_password(token: str):
                 updated_at=datetime.now(UTC),
             )
         )
-        if result.rowcount == 0:
+        # MD-3 : UPDATE renvoie bien un CursorResult (rowcount à l'exécution) ;
+        # les stubs SQLAlchemy élargissent vers Result.
+        if result.rowcount == 0:  # ty: ignore[missing-attribute]
             # Jeton déjà consommé par une soumission parallèle.
             db.session.rollback()
             flash("Lien de réinitialisation invalide ou expiré.", "danger")
@@ -737,7 +741,8 @@ def activate(token: str):
                 updated_at=datetime.now(UTC),
             )
         )
-        if result.rowcount == 0:
+        # MD-3 : voir plus haut — CursorResult élargi vers Result par les stubs.
+        if result.rowcount == 0:  # ty: ignore[missing-attribute]
             # Jeton déjà consommé par une soumission parallèle.
             db.session.rollback()
             return render_template("auth/activate_invalid.html")

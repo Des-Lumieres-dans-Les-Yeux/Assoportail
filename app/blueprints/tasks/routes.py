@@ -1,6 +1,7 @@
 """Tasks blueprint routes — board, detail, assignment, comments."""
 
 from datetime import UTC, date, datetime
+from typing import cast
 
 from flask import abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -171,7 +172,9 @@ def create():
             source=TaskSource.MANUAL,
         )
         if task.source_event_id:
-            task.source = TaskSource.EVENT.value
+            # enum member (StrEnum + values_callable) : écriture DB identique
+            # à .value, cohérent avec source=TaskSource.MANUAL du constructeur.
+            task.source = TaskSource.EVENT
         if task.status == TaskStatus.DONE:
             task.completed_at = datetime.now(UTC)
         db.session.add(task)
@@ -210,14 +213,22 @@ def edit(task_id: int):
         prev_assignee_id = task.assigned_to_id
         task.title = form.title.data.strip()
         task.description = (form.description.data or "").strip() or None
-        task.priority = form.priority.data
-        task.status = form.status.data
-        task.assigned_to_id = form.assigned_to_id.data or None
-        task.due_date = form.due_date.data
-        task.source_event_id = form.source_event_id.data or None
+        # MD-4 : priority/status validés par SelectField choices+default —
+        # construction explicite des enums (StrEnum, écriture DB identique à
+        # la str) ; coerce=int sur les FK (le membre « str » des stubs est du
+        # bruit) ; due_date : la colonne Date stocke des date mais le modèle
+        # annote Mapped[datetime] — incohérence signalée en T4, cast no-op.
+        assert form.priority.data is not None
+        assert form.status.data is not None
+        task.priority = TaskPriority(form.priority.data)
+        task.status = TaskStatus(form.status.data)
+        task.assigned_to_id = cast("int | None", form.assigned_to_id.data or None)
+        task.due_date = cast("datetime | None", form.due_date.data)
+        task.source_event_id = cast("int | None", form.source_event_id.data or None)
 
         if task.source == TaskSource.MANUAL and task.source_event_id:
-            task.source = TaskSource.EVENT.value
+            # enum member — écriture DB identique à .value (StrEnum).
+            task.source = TaskSource.EVENT
 
         if task.status == TaskStatus.DONE and not was_done:
             task.completed_at = datetime.now(UTC)
@@ -252,7 +263,8 @@ def link_task_to_event(task_id: int):
         if event:
             task.source_event_id = event.id
             if task.source == TaskSource.MANUAL:
-                task.source = TaskSource.EVENT.value
+                # enum member — écriture DB identique à .value (StrEnum).
+                task.source = TaskSource.EVENT
             db.session.commit()
             flash(f"Tâche liée à l'événement « {event.title} ».", "success")
         else:
@@ -298,7 +310,9 @@ def set_status(task_id: int):
         new_status = form.status.data
         if new_status in {e.value for e in TaskStatus}:
             was_done = task.status == TaskStatus.DONE
-            task.status = new_status
+            # new_status ∈ values de TaskStatus (validé juste au-dessus) :
+            # construction explicite du membre pour la colonne Enum.
+            task.status = TaskStatus(new_status)
             if new_status == TaskStatus.DONE and not was_done:
                 task.completed_at = datetime.now(UTC)
             elif new_status != TaskStatus.DONE:
@@ -529,8 +543,10 @@ def _notify_task_assigned(task: "Task") -> None:
         from app.services.push import send_push_notification
 
         task_url = url_for("tasks.detail", task_id=task.id)
+        # assigned_to_id peut être None : in_([None]) ne matche aucune
+        # souscription (no-op aujourd'hui) — cast no-op pour ty.
         send_push_notification(
-            user_ids=[task.assigned_to_id],
+            user_ids=cast("list[int]", [task.assigned_to_id]),
             title="Tâche assignée",
             body=task.title,
             url=task_url,

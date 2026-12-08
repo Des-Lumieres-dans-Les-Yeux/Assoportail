@@ -151,6 +151,8 @@ def upload():
             return render_template("documents/upload.html", form=form)
 
         doc_type = form.type.data
+        # SelectField choices+default : data ∈ choices après validate_on_submit().
+        assert doc_type is not None
         stored_name = _make_stored_filename(safe_name, doc_type)
         doc_record = Document(
             original_filename=original_name,
@@ -340,6 +342,8 @@ def upload_media():
         if ok:
             added += 1
         else:
+            # _process_media_upload renvoie toujours un message quand ok=False.
+            assert err is not None
             upload_errors.append(err)
 
     db.session.commit()
@@ -391,6 +395,8 @@ def upload_gallery_media():
         if ok:
             added += 1
         else:
+            # _process_media_upload renvoie toujours un message quand ok=False.
+            assert err is not None
             upload_errors.append(err)
 
     db.session.commit()
@@ -527,7 +533,10 @@ def upload_event_file():
 
     data = file.read()
     detected_mime = _detect_mime(data)
-    expected_mime = _ALLOWED_EXTENSIONS.get(ext)
+    # ext validé présent dans _ALLOWED_EXTENSIONS plus haut : index direct
+    # (pas de membre None), comme dans la route d'upload — le guard != ci-dessous
+    # restreint alors detected_mime à str.
+    expected_mime = _ALLOWED_EXTENSIONS[ext]
     if detected_mime != expected_mime:
         msg = "Le contenu du fichier ne correspond pas à son extension (vérif MIME)."
         flash(msg, "danger")

@@ -38,6 +38,8 @@ def _remember_hmac(body: str) -> str:
     key = current_app.secret_key
     if isinstance(key, str):
         key = key.encode()
+    # Config.SECRET_KEY est toujours une str (valeur par défaut dans app/config.py).
+    assert key is not None
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 
@@ -162,7 +164,12 @@ class VersionedLoginManager(LoginManager):
 
         session["_user_id"] = user_id
         session["_fresh"] = False
-        user_loaded_from_cookie.send(current_app._get_current_object(), user=user)
+        # Les stubs typent current_app comme Flask ; _get_current_object() existe
+        # à l'exécution (LocalProxy) — vérifié empiriquement (T3).
+        user_loaded_from_cookie.send(
+            current_app._get_current_object(),  # ty: ignore[missing-attribute]
+            user=user,
+        )
         return user
 
 
@@ -247,7 +254,14 @@ def effective_client_ip() -> str | None:
     return request.remote_addr
 
 
-limiter = Limiter(key_func=effective_client_ip, default_limits_exempt_when=_skip_limiter_if_bureau)
+def _limiter_key() -> str:
+    # MD-8 (valeur de repli à la frontière) : "" est falsy → flask-limiter
+    # journalise « Skipping limit » et saute le comptage, exactement comme
+    # None aujourd'hui. Un repli non vide partagerait un bucket entre clients.
+    return effective_client_ip() or ""
+
+
+limiter = Limiter(key_func=_limiter_key, default_limits_exempt_when=_skip_limiter_if_bureau)
 csrf = CSRFProtect()
 
 # Flask-Login settings

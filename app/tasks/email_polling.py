@@ -7,9 +7,9 @@ Skipped gracefully if the Gmail token is missing or invalid.
 from __future__ import annotations
 
 import base64
-import email as email_lib
 import logging
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 from celery import shared_task
 
@@ -104,7 +104,7 @@ def _parse_gmail_message(raw: dict):  # -> InboundEmail | None
         date_str = headers.get("date", "")
 
         try:
-            received_at = email_lib.utils.parsedate_to_datetime(date_str)
+            received_at = parsedate_to_datetime(date_str)
             if received_at.tzinfo is None:
                 received_at = received_at.replace(tzinfo=UTC)
         except Exception:

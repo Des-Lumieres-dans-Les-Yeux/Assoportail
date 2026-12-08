@@ -188,7 +188,7 @@ class ResolveMaintenanceForm(FlaskForm):
 class PublicBreakdownForm(FlaskForm):
     """Public form for a center to report a machine breakdown (no auth)."""
 
-    class Meta:
+    class Meta(FlaskForm.Meta):
         csrf = False  # Public form — protected by token in URL
 
     reporter_name = StringField(
@@ -212,7 +212,7 @@ class PublicMachineBreakdownForm(FlaskForm):
     selector here.
     """
 
-    class Meta:
+    class Meta(FlaskForm.Meta):
         csrf = False  # Public form — protected by token in URL
 
     reporter_name = StringField(

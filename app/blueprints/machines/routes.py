@@ -4,6 +4,7 @@ import base64
 import logging
 import secrets
 from datetime import date
+from typing import cast
 
 from flask import Response, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -251,7 +252,11 @@ def create():
                 db.select(Machine).filter_by(serial_number=serial)
             ).scalar_one_or_none()
             if exists:
-                form.serial_number.errors.append("Ce numéro de série est déjà enregistré.")
+                # MD-1 : errors est une list au runtime après validate()
+                # (wtforms core.py:215) ; les stubs élargissent vers tuple[()].
+                cast("list[str]", form.serial_number.errors).append(
+                    "Ce numéro de série est déjà enregistré."
+                )
                 return render_template("machines/form.html", form=form, title="Nouvelle machine")
 
         internal_number = (form.internal_number.data or "").strip() or None
@@ -260,7 +265,8 @@ def create():
                 db.select(Machine).filter_by(internal_number=internal_number)
             ).scalar_one_or_none()
             if exists:
-                form.internal_number.errors.append("Ce numéro est déjà utilisé.")
+                # MD-1 : voir plus haut.
+                cast("list[str]", form.internal_number.errors).append("Ce numéro est déjà utilisé.")
                 return render_template("machines/form.html", form=form, title="Nouvelle machine")
 
         machine = Machine(
@@ -299,7 +305,10 @@ def edit(machine_id: int):
                 db.select(Machine).filter_by(serial_number=serial)
             ).scalar_one_or_none()
             if exists:
-                form.serial_number.errors.append("Ce numéro de série est déjà enregistré.")
+                # MD-1 : errors est une list au runtime après validate() (wtforms).
+                cast("list[str]", form.serial_number.errors).append(
+                    "Ce numéro de série est déjà enregistré."
+                )
                 return render_template(
                     "machines/form.html", form=form, title="Modifier la machine", machine=machine
                 )
@@ -310,7 +319,8 @@ def edit(machine_id: int):
                 db.select(Machine).filter_by(internal_number=internal_number)
             ).scalar_one_or_none()
             if exists:
-                form.internal_number.errors.append("Ce numéro est déjà utilisé.")
+                # MD-1 : voir plus haut.
+                cast("list[str]", form.internal_number.errors).append("Ce numéro est déjà utilisé.")
                 return render_template(
                     "machines/form.html", form=form, title="Modifier la machine", machine=machine
                 )
@@ -323,7 +333,10 @@ def edit(machine_id: int):
         # Block manual status change while machine is in MAINTENANCE — only a
         # resolved maintenance can bring it back to INSTALLED/STOCK.
         if machine.status != MachineStatus.MAINTENANCE:
-            machine.status = form.status.data
+            # MD-4(2) : SelectField choices+default → str validé ; construction
+            # explicite de l'enum (StrEnum — écriture DB identique).
+            assert form.status.data is not None
+            machine.status = MachineStatus(form.status.data)
         machine.notes = (form.notes.data or "").strip() or None
         db.session.commit()
         flash("Machine mise à jour.", "success")
@@ -425,6 +438,8 @@ def install(machine_id: int):
         label = f"au centre « {center.name} »"
 
     installed_at = form.installed_at.data
+    # DataRequired sur installed_at : non-None après validate_on_submit().
+    assert installed_at is not None
 
     # Existing active installation → this is a direct move.
     active = db.session.execute(
@@ -1189,6 +1204,8 @@ def _ensure_public_token(machine: Machine) -> str:
     if not machine.public_token:
         machine.public_token = secrets.token_urlsafe(32)
         db.session.commit()
+    # token_urlsafe(32) n'est jamais vide.
+    assert machine.public_token is not None
     return machine.public_token
 
 
@@ -1290,12 +1307,18 @@ def carte_pdf(machine_id: int):
 # ---------------------------------------------------------------------------
 
 
+def _token_route_key() -> str:
+    """Clé flask-limiter des routes publiques à token : IP cliente + token.
+
+    view_args est toujours renseigné ici (le routage est résolu avant que
+    flask-limiter n'appelle key_func) ; ``.get`` défaut "" sinon, comme avant.
+    """
+    assert request.view_args is not None
+    return f"{request.remote_addr}:{request.view_args.get('token', '')}"
+
+
 @bp.route("/m/<token>/panne", methods=["GET", "POST"])
-@limiter.limit(
-    "5 per hour",
-    methods=["POST"],
-    key_func=lambda: f"{request.remote_addr}:{request.view_args.get('token', '')}",
-)
+@limiter.limit("5 per hour", methods=["POST"], key_func=_token_route_key)
 def public_machine_breakdown(token: str):
     """Public breakdown form for one machine, identified by its permanent token.
 
@@ -1336,11 +1359,7 @@ def public_machine_breakdown(token: str):
 
 
 @bp.route("/m/<token>/livre-or", methods=["GET", "POST"])
-@limiter.limit(
-    "5 per hour",
-    methods=["POST"],
-    key_func=lambda: f"{request.remote_addr}:{request.view_args.get('token', '')}",
-)
+@limiter.limit("5 per hour", methods=["POST"], key_func=_token_route_key)
 def public_machine_feedback(token: str):
     """Public guestbook form for one machine, identified by its permanent token.
 
@@ -1444,7 +1463,10 @@ def _credit_volunteers_for_install(
     """
     if not form.hours.data:
         return
-    for user_id in form.volunteer_ids.data:
+    # SelectMultipleField coerce=int : data est list[int] à l'exécution ([] si
+    # rien sélectionné — vérifié wtforms) ; les membres None/str des stubs sont
+    # du bruit.
+    for user_id in cast("list[int]", form.volunteer_ids.data):
         db.session.add(
             VolunteerCredit(
                 user_id=user_id,

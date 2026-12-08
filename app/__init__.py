@@ -75,8 +75,12 @@ def create_app(config_name: str | None = None) -> Flask:
         config_name = os.environ.get("APP_CONFIG", "prod")
 
     config_obj = config_by_name[config_name]
-    if config_name in ("prod", "production") and hasattr(config_obj, "_validate"):
-        config_obj._validate()
+    if config_name in ("prod", "production"):
+        # getattr par défaut : sémantique hasattr d'origine, mais ty évalue
+        # l'appel comme Any | None (au lieu de object, non callable).
+        validator = getattr(config_obj, "_validate", None)
+        if validator is not None:
+            validator()
 
     app = Flask(__name__, template_folder="templates", static_folder="static")
     app.config.from_object(config_obj)

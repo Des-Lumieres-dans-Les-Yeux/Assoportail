@@ -87,6 +87,9 @@ def publish_social_post(self, post_id: int) -> dict:
 
         # 3. Determine final status
         post = db.session.get(SocialPost, post_id)
+        # MD-12 : re-fetch du post déjà garanti non-None ligne 41 (même session) ;
+        # AttributeError→AssertionError restent dans le même except Exception.
+        assert post is not None
         statuses = set(results.values())
         if statuses == {"success"}:
             post.status = SocialPostStatus.PUBLISHED.value
@@ -365,6 +368,9 @@ def _publish_wordpress(post_id: int) -> dict:
     auth = (creds["username"], creds["app_password"])
 
     post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
+    # MD-12 : le caller ne planifie cette tâche que pour un post existant ;
+    # AttributeError→AssertionError, même domaine d'échec (sauf par la Celery).
+    assert post is not None
 
     # Upload ALL images to WordPress Media Library
     featured_media_id = None
@@ -459,6 +465,8 @@ def _publish_facebook(post_id: int) -> dict:
     token = creds["page_access_token"]
 
     post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
+    # MD-12 : même invariant que _publish_to_wordpress (post garanti par le caller).
+    assert post is not None
     text = post.body_text or post.title
 
     # Upload images as unpublished photos
@@ -543,6 +551,8 @@ def _publish_instagram(post_id: int) -> dict:
         raise RuntimeError("Instagram non configuré. Reconnectez Facebook via /social/accounts.")
 
     post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
+    # MD-12 : même invariant que _publish_to_wordpress (post garanti par le caller).
+    assert post is not None
     caption = post.body_text or post.title
 
     # For Instagram, we need publicly accessible image URLs.
@@ -696,6 +706,8 @@ def _publish_linkedin(post_id: int) -> dict:
     api_version = current_app.config["LINKEDIN_API_VERSION"]
 
     post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
+    # MD-12 : même invariant que _publish_to_wordpress (post garanti par le caller).
+    assert post is not None
     text = post.body_text or post.title
 
     # Upload images to LinkedIn

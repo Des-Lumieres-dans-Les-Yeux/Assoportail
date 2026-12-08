@@ -101,6 +101,9 @@ def send_campaign(self, campaign_id: int) -> dict:
         except RuntimeError as exc:
             logger.warning("Cannot send campaign %d — Gmail not configured: %s", campaign_id, exc)
             campaign = db.session.get(MailingCampaign, campaign_id)
+            # MD-12 : re-fetch de la campagne déjà garanti non-None plus haut
+            # (même session, identity map) — même domaine d'échec.
+            assert campaign is not None
             campaign.status = CampaignStatus.FAILED.value
             db.session.commit()
             return {"skipped": True, "reason": "gmail_not_configured"}
