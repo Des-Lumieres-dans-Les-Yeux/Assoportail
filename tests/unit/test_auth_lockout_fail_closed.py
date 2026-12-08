@@ -87,7 +87,7 @@ class TestHelpersFailClosed:
 
     def test_is_locked_out_true_on_redis_exception(self, monkeypatch) -> None:
         _kill_redis(monkeypatch)
-        assert auth_routes._is_locked_out("qui-conque@test.com") is True
+        assert auth_routes._is_locked_out("qui-conque@test.com", "203.0.113.98") is True
 
     def test_is_ip_blocked_true_on_redis_exception(self, monkeypatch) -> None:
         _kill_redis(monkeypatch)
@@ -154,7 +154,7 @@ class TestCountersIntactAcrossOutage:
 
         # Un échec réel avant la panne (compteur = 1, une adresse).
         auth_routes._record_failed_attempt(email, ip_a)
-        assert int(r.get(f"login_fail:{email}")) == 1
+        assert r.hgetall(f"login_fail_pair:{email}") == {ip_a.encode(): b"1"}
         row_before = _user_row(app, email)
 
         # Panne : le bon mot de passe est refusé, sans erreur serveur.
@@ -169,8 +169,7 @@ class TestCountersIntactAcrossOutage:
 
         # Compteurs intacts : ni incrémentés (le refus précède l'enregistrement),
         # ni effacés.
-        assert int(r.get(f"login_fail:{email}")) == 1
-        assert r.smembers(f"login_fail_ips:{email}") == {ip_a.encode()}
+        assert r.hgetall(f"login_fail_pair:{email}") == {ip_a.encode(): b"1"}
 
         # Pas de verrou fantôme : la ligne utilisateur est intacte.
         assert _user_row(app, email) == row_before

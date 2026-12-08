@@ -419,12 +419,12 @@ class TestActivationLink:
 
 
 class TestLockout:
-    """Échecs comptés par e-mail et par adresse réseau, fenêtre de 15 minutes."""
+    """Échecs comptés par couple (compte, adresse réseau) et par adresse, sur 15 minutes."""
 
-    def test_five_failures_from_one_ip_do_not_lock(
+    def test_five_failures_lock_the_account_for_their_address_only(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
     ) -> None:
-        """5 échecsvenus d'une seule adresse réseau ne verrouillent pas le compte."""
+        """5 échecs depuis une adresse la verrouillent pour ce compte, pas les autres adresses."""
         ip_a = "203.0.113.11"
         ip_b = "203.0.113.12"
         _purge_lockout(app, member_user.email, ip_a, ip_b)
@@ -434,29 +434,59 @@ class TestLockout:
             assert refused.status_code == 200
             assert "incorrect" in refused.data.decode()
 
+        # Le bon mot de passe est refusé depuis l'adresse fautive, avec le
+        # message générique d'un mot de passe erroné : aucun signal distinct.
+        locked = _login(client, member_user.email, "motdepasse123", ip=ip_a)
+        assert locked.status_code == 200
+        assert "Adresse email ou mot de passe incorrect" in locked.data.decode()
+        assert "Trop de tentatives" not in locked.data.decode()
+
         ok = _login(client, member_user.email, "motdepasse123", ip=ip_b)
         assert ok.status_code in {301, 302}
 
-    def test_five_failures_from_two_ips_lock(
+    def test_failures_from_other_addresses_never_lock_the_owner(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
     ) -> None:
-        """5 échecs venus de deux adresses réseau verrouillent ; refus générique identique."""
-        ip_a = "203.0.113.21"
-        ip_b = "203.0.113.22"
-        ip_c = "203.0.113.23"
-        _purge_lockout(app, member_user.email, ip_a, ip_b, ip_c)
+        """Des échecs répartis sur plusieurs adresses ne bloquent pas une adresse saine."""
+        attackers = [f"203.0.113.{n}" for n in range(21, 31)]
+        owner_ip = "203.0.113.99"
+        _purge_lockout(app, member_user.email, owner_ip, *attackers)
 
-        for _ in range(3):
-            _login(client, member_user.email, "mauvais", ip=ip_a)
-        for _ in range(2):
-            _login(client, member_user.email, "mauvais", ip=ip_b)
+        for ip in attackers:
+            for _ in range(5):
+                _login(client, member_user.email, "mauvais", ip=ip)
 
-        locked = _login(client, member_user.email, "motdepasse123", ip=ip_c)
-        assert locked.status_code == 200
-        # Le bon mot de passe est refusé, avec le message générique identique
-        # à celui d'un mot de passe erroné — aucune énumération ni signal distinct.
-        assert "Adresse email ou mot de passe incorrect" in locked.data.decode()
-        assert "Trop de tentatives" not in locked.data.decode()
+        ok = _login(client, member_user.email, "motdepasse123", ip=owner_ip)
+        assert ok.status_code in {301, 302}
+
+    def test_ipv6_failures_are_counted_per_slash_64(
+        self, app: Flask, member_user: UserInfo, client: FlaskClient
+    ) -> None:
+        """Changer d'adresse à l'intérieur de son /64 ne remet pas le compteur à zéro."""
+        _purge_lockout(app, member_user.email, "2001:db8:1:2::", "2001:db8:1:3::")
+
+        for n in range(1, 6):
+            _login(client, member_user.email, "mauvais", ip=f"2001:db8:1:2::{n}")
+
+        same_64 = _login(client, member_user.email, "motdepasse123", ip="2001:db8:1:2::99")
+        assert same_64.status_code == 200
+        assert "Adresse email ou mot de passe incorrect" in same_64.data.decode()
+
+        other_64 = _login(client, member_user.email, "motdepasse123", ip="2001:db8:1:3::1")
+        assert other_64.status_code in {301, 302}
+
+    def test_ipv6_address_block_is_counted_per_slash_64(
+        self, app: Flask, member_user: UserInfo, client: FlaskClient
+    ) -> None:
+        """20 échecs répartis sur 20 adresses d'un même /64 bloquent tout le /64."""
+        _purge_lockout(app, member_user.email, "2001:db8:5:6::", "inconnu-v6@test.com")
+
+        for n in range(1, 21):
+            _login(client, "inconnu-v6@test.com", "mauvais", ip=f"2001:db8:5:6::{n:x}")
+
+        refused = _login(client, member_user.email, "motdepasse123", ip="2001:db8:5:6::ff")
+        assert refused.status_code == 200
+        assert "Adresse email ou mot de passe incorrect" in refused.data.decode()
 
     def test_ip_blocked_at_twenty_failures(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
@@ -478,19 +508,16 @@ class TestLockout:
         ok = _login(client, member_user.email, "motdepasse123", ip=ip_y)
         assert ok.status_code in {301, 302}
 
-    def test_success_resets_counters(
+    def test_success_resets_the_counter_of_its_address(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
     ) -> None:
-        """Un succès remet les compteurs à zéro : pas de verrouillage différé."""
+        """Un succès remet à zéro le compteur de son adresse : pas de verrouillage différé."""
         ip_a = "203.0.113.41"
-        ip_b = "203.0.113.42"
-        ip_c = "203.0.113.43"
-        _purge_lockout(app, member_user.email, ip_a, ip_b, ip_c)
+        _purge_lockout(app, member_user.email, ip_a)
 
-        for _ in range(3):
+        for _ in range(4):
             _login(client, member_user.email, "mauvais", ip=ip_a)
-        _login(client, member_user.email, "mauvais", ip=ip_b)  # 4 échecs, 2 IP : pas verrouillé
-        ok = _login(client, member_user.email, "motdepasse123", ip=ip_b)
+        ok = _login(client, member_user.email, "motdepasse123", ip=ip_a)
         assert ok.status_code in {301, 302}
 
         # Client frais : « client » est connecté après `ok`, et /auth/login
@@ -498,11 +525,10 @@ class TestLockout:
         # échecs du second round doivent venir d'une session anonyme.
         c2 = app.test_client()
         # Sans remise à zéro, ces 4 échecs s'ajouteraient aux 4 précédents
-        # (8 ≥ 5, 2 IP) et verrouilleraient le compte.
-        for _ in range(3):
+        # (8 ≥ 5) et verrouilleraient le compte pour cette adresse.
+        for _ in range(4):
             _login(c2, member_user.email, "mauvais", ip=ip_a)
-        _login(c2, member_user.email, "mauvais", ip=ip_b)
-        ok2 = _login(c2, member_user.email, "motdepasse123", ip=ip_c)
+        ok2 = _login(c2, member_user.email, "motdepasse123", ip=ip_a)
         assert ok2.status_code in {301, 302}
 
     def test_success_does_not_reset_the_ip_counter(

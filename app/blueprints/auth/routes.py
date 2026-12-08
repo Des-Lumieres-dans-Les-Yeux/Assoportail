@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import secrets
@@ -21,12 +22,12 @@ from app.security import safe_local_path
 
 logger = logging.getLogger(__name__)
 
-# Spec 2026-12-05-auth-lot1, MD-2: failures are counted per email AND per
-# network address, each in a 15-minute window. An email locks from 5 failures
-# that came from at least two distinct addresses; one address is blocked from
-# 20 failures, whatever the targeted account.
+# Failures are counted per (account, network address) and per network
+# address, in a 15-minute window. An account is locked from 5 failures for the
+# address they came from only: failures sent from elsewhere never stop the
+# owner from logging in from an address that did not fail. One address is
+# blocked from 20 failures, whatever the targeted account.
 _LOCKOUT_MAX_ATTEMPTS = 5
-_LOCKOUT_MIN_IPS = 2
 _IP_BLOCK_ATTEMPTS = 20
 _LOCKOUT_WINDOW_SECONDS = 900  # 15 minutes
 
@@ -37,8 +38,27 @@ def _get_redis():
     return redis.from_url(uri)
 
 
-def _is_locked_out(email: str) -> bool:
-    """True when the email saw >=5 failures from >=2 distinct network addresses.
+def _network_key(ip: str | None) -> str:
+    """Counting key of a client address: IPv4 as is, IPv6 aggregated per /64.
+
+    A /64 is the smallest block usually assigned to one subscriber: counting
+    each IPv6 address apart would let one client reset its counters at will.
+    """
+    if not ip:
+        return "unknown"
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.IPv6Network((addr, 64), strict=False))
+    return str(addr)
+
+
+def _is_locked_out(email: str, ip: str | None) -> bool:
+    """True when the account saw >=5 failures from this client's network address.
 
     Decision 2026-12-08 (D2, spec fail-closed-lockout-env-lock) : une panne
     Redis pendant la VÉRIFICATION est un refus — l'indisponibilité ne doit
@@ -48,11 +68,8 @@ def _is_locked_out(email: str) -> bool:
     """
     email = email.lower().strip()
     try:
-        r = _get_redis()
-        attempts = r.get(f"login_fail:{email}")
-        if attempts is None or int(attempts) < _LOCKOUT_MAX_ATTEMPTS:
-            return False
-        return r.scard(f"login_fail_ips:{email}") >= _LOCKOUT_MIN_IPS
+        attempts = _get_redis().hget(f"login_fail_pair:{email}", _network_key(ip))
+        return attempts is not None and int(attempts) >= _LOCKOUT_MAX_ATTEMPTS
     except Exception:
         logger.warning("Redis indisponible — verrouillage non vérifiable ; refus (fail-closed)")
         return True
@@ -68,8 +85,7 @@ def _is_ip_blocked(ip: str | None) -> bool:
     if not ip:
         return False
     try:
-        r = _get_redis()
-        attempts = r.get(f"login_fail_ip:{ip}")
+        attempts = _get_redis().get(f"login_fail_ip:{_network_key(ip)}")
         return attempts is not None and int(attempts) >= _IP_BLOCK_ATTEMPTS
     except Exception:
         logger.warning("Redis indisponible — blocage non vérifiable ; refus (fail-closed)")
@@ -77,29 +93,30 @@ def _is_ip_blocked(ip: str | None) -> bool:
 
 
 def _record_failed_attempt(email: str, ip: str | None = None) -> None:
-    """Count one failed password login, per email and per network address."""
+    """Count one failed password login, per (account, address) and per address."""
     email = email.lower().strip()
+    network = _network_key(ip)
     try:
-        r = _get_redis()
-        pipe = r.pipeline()
+        pipe = _get_redis().pipeline()
         # EXPIRE NX: set the TTL only if the key has none, pinning the
         # 15-minute window at the first failure. A plain EXPIRE would slide
-        # the window on every attempt, letting an attacker keep a victim
-        # locked out indefinitely with a low-rate stream of bad passwords.
-        pipe.incr(f"login_fail:{email}")
-        pipe.expire(f"login_fail:{email}", _LOCKOUT_WINDOW_SECONDS, nx=True)
+        # the window on every attempt, keeping a counter alive indefinitely
+        # with a low-rate stream of bad passwords.
+        pipe.hincrby(f"login_fail_pair:{email}", network, 1)
+        pipe.expire(f"login_fail_pair:{email}", _LOCKOUT_WINDOW_SECONDS, nx=True)
         if ip:
-            pipe.sadd(f"login_fail_ips:{email}", ip)
-            pipe.expire(f"login_fail_ips:{email}", _LOCKOUT_WINDOW_SECONDS, nx=True)
-            pipe.incr(f"login_fail_ip:{ip}")
-            pipe.expire(f"login_fail_ip:{ip}", _LOCKOUT_WINDOW_SECONDS, nx=True)
+            pipe.incr(f"login_fail_ip:{network}")
+            pipe.expire(f"login_fail_ip:{network}", _LOCKOUT_WINDOW_SECONDS, nx=True)
         pipe.execute()
     except Exception:
         logger.warning("Could not record failed login attempt in Redis")
 
 
-def _clear_lockout(email: str) -> None:
-    """Clear the email failure counters after a successful authentication.
+def _clear_lockout(email: str, ip: str | None = None) -> None:
+    """Clear the account failure counters after a successful authentication.
+
+    A password login clears the counter of the address it came from only; a
+    reset or an activation link, which proves ownership, clears them all.
 
     Revue 2026-12-06, second passage, correction 1 : le compteur d'adresse
     réseau ``login_fail_ip:{ip}`` n'est effacé par AUCUN chemin — ni succès de
@@ -111,7 +128,10 @@ def _clear_lockout(email: str) -> None:
     email = email.lower().strip()
     try:
         r = _get_redis()
-        r.delete(f"login_fail:{email}", f"login_fail_ips:{email}")
+        if ip is None:
+            r.delete(f"login_fail_pair:{email}")
+        else:
+            r.hdel(f"login_fail_pair:{email}", _network_key(ip))
     except Exception:
         logger.debug("Could not clear login lockout from Redis")
 
@@ -154,7 +174,10 @@ def login():
 
         # MD-2: a locked email or a blocked network address is refused with the
         # exact same generic message as a wrong password — no distinct signal.
-        if _is_ip_blocked(ip) or _is_locked_out(email_input):
+        if _is_ip_blocked(ip) or _is_locked_out(email_input, ip):
+            # Still a failed attempt: an address hammering a locked account
+            # moves towards its own block.
+            _record_failed_attempt(email_input, ip)
             flash("Adresse email ou mot de passe incorrect.", "danger")
             return render_template("auth/login.html", form=form)
 
@@ -195,7 +218,7 @@ def login():
 
         # Revue 2026-12-06, point 2 : pas l'adresse réseau — un succès ne
         # remet pas à zéro le compteur d'adresse (fenêtre de 15 min).
-        _clear_lockout(email_input)
+        _clear_lockout(email_input, ip)
         user.last_login_at = datetime.now(UTC)
         db.session.commit()
         login_user(user, remember=form.remember_me.data)
@@ -274,7 +297,7 @@ def verify_2fa():
             remember = session.pop("pending_2fa_remember", False)
             # Revue 2026-12-06, point 2 : le compteur d'adresse réseau n'est
             # pas remis à zéro par une connexion réussie (2FA comprise).
-            _clear_lockout(user.email)
+            _clear_lockout(user.email, effective_client_ip())
             user.last_login_at = datetime.now(UTC)
             db.session.commit()
             login_user(user, remember=remember)
