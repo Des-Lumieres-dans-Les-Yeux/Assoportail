@@ -731,11 +731,15 @@ def _stale_session_cookie(app: Flask, client: FlaskClient, age_seconds: int) -> 
 
     with client.session_transaction() as sess:
         data = dict(sess)
+    # Existe au runtime (SecureCookieSessionInterface) ; stubs Flask incomplets.
+    # ty: ignore[missing-attribute]
     serializer = app.session_interface.get_signing_serializer(app)
     assert serializer is not None
     real_time = time.time
     try:
-        time.time = lambda: real_time() - age_seconds
+        # Monkey-patch builtin stdlib : ty rejette l'assignation directe d'un callable
+        # utilisateur sur un attribut de module, même au type identique (vérifié).
+        time.time = lambda: real_time() - age_seconds  # ty: ignore[invalid-assignment]
         return serializer.dumps(data)
     finally:
         time.time = real_time
@@ -939,9 +943,13 @@ class TestLimiterResilience:
                 for f in app.after_request_funcs[None]
                 if not (
                     isinstance(f, functools.partial)
+                    # Attribut manganésé Flask-Limiter : existe au runtime, absent des stubs.
+                    # ty: ignore[missing-attribute]
                     and f.func is LimiterClass._Limiter__inject_headers
                 )
             ]
+            # Attribut manganésé Flask-Limiter : existe au runtime, absent des stubs.
+            # ty: ignore[missing-attribute]
             app.teardown_request_funcs[None].remove(limiter._Limiter__release_context)
             (
                 limiter.enabled,
@@ -1097,7 +1105,12 @@ class TestActivationTokenAtomic:
         for t in threads:
             t.join()
 
-        codes = sorted(getattr(r, "status_code", None) for r in results.values())
+        codes = []
+        for r in results.values():
+            code = getattr(r, "status_code", None)
+            assert code is not None
+            codes.append(code)
+        codes.sort()
         # Une soumission réussit (302), l'autre reçoit la page « lien plus
         # valable » (200) — jamais deux succès.
         assert codes == [200, 302]
@@ -1309,8 +1322,9 @@ class TestResetLinkCannotClearIpBlock:
 
         # Le compteur d'adresse réseau n'a PAS été effacé.
         r = _redis.from_url(app.config["RATELIMIT_STORAGE_URI"])
-        assert r.get(f"login_fail_ip:{ip_x}") is not None
-        assert int(r.get(f"login_fail_ip:{ip_x}")) >= 20
+        fail_count = r.get(f"login_fail_ip:{ip_x}")
+        assert fail_count is not None
+        assert int(fail_count) >= 20
 
         # Le mot de passe n'a pas changé : l'ancien fonctionne depuis une
         # autre adresse réseau, le nouveau non.

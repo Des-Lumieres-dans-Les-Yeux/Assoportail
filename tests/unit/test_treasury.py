@@ -161,6 +161,7 @@ class TestTransactionEdit:
         )
         with app.app_context():
             t = _db.session.get(Transaction, tid)
+            assert t is not None
             assert t.type == TransactionType.EXPENSE.value
             assert t.amount == Decimal("75.50")
             assert t.description == "Description modifiée"

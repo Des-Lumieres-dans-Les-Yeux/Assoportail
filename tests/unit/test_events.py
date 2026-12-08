@@ -189,6 +189,7 @@ class TestEventEdit:
         )
         with app.app_context():
             e = _db.session.get(Event, eid)
+            assert e is not None
             assert e.title == "Journée modifiée"
             assert e.status == EventStatus.IN_PROGRESS.value
 
@@ -220,6 +221,7 @@ class TestEventAttendees:
         )
         with app.app_context():
             e = _db.session.get(Event, eid, options=[selectinload(Event.attendees)])
+            assert e is not None
             assert any(a.id == member_user.id for a in e.attendees)
 
     def test_bureau_can_remove_attendee(
@@ -233,11 +235,14 @@ class TestEventAttendees:
         with app.app_context():
             e = _db.session.get(Event, eid, options=[selectinload(Event.attendees)])
             user = _db.session.get(User, member_user.id)
+            assert e is not None
+            assert user is not None
             e.attendees.append(user)
             _db.session.commit()
         bureau_client.post(f"/events/{eid}/attendees/{member_user.id}/remove")
         with app.app_context():
             e = _db.session.get(Event, eid, options=[selectinload(Event.attendees)])
+            assert e is not None
             assert not any(a.id == member_user.id for a in e.attendees)
 
     def test_member_cannot_add_attendee(
@@ -311,6 +316,7 @@ class TestEventExpenses:
         bureau_client.post(f"/events/{eid}/expenses/{expense_id}/validate")
         with app.app_context():
             e = _db.session.get(Expense, expense_id)
+            assert e is not None
             assert e.is_validated
             assert e.validated_by_id == bureau_user.id
 
@@ -351,6 +357,7 @@ class TestEventCashBox:
         )
         with app.app_context():
             e = _db.session.get(Event, eid, options=[selectinload(Event.cashbox)])
+            assert e is not None
             assert e.cashbox is not None
             assert e.cashbox.opening_amount == Decimal("50.00")
             assert not e.cashbox.is_closed
@@ -368,6 +375,8 @@ class TestEventCashBox:
         bureau_client.post(f"/events/{eid}/cashbox", data={"opening_amount": "100.00"})
         with app.app_context():
             e = _db.session.get(Event, eid, options=[selectinload(Event.cashbox)])
+            assert e is not None
+            assert e.cashbox is not None
             assert e.cashbox.opening_amount == Decimal("50.00")  # unchanged
 
     def test_bureau_can_add_cash_entries(
@@ -388,6 +397,8 @@ class TestEventCashBox:
                 eid,
                 options=[selectinload(Event.cashbox).selectinload(CashBox.entries)],
             )
+            assert e is not None
+            assert e.cashbox is not None
             assert len(e.cashbox.entries) == 1
             assert e.cashbox.entries[0].amount == Decimal("10.00")
             assert e.cashbox.expected_amount == Decimal("10.00")
@@ -410,6 +421,8 @@ class TestEventCashBox:
                 eid,
                 options=[selectinload(Event.cashbox).selectinload(CashBox.entries)],
             )
+            assert e is not None
+            assert e.cashbox is not None
             assert e.cashbox.is_closed
             assert e.cashbox.closing_amount == Decimal("20.00")
             assert e.cashbox.discrepancy == Decimal("0.00")
@@ -437,6 +450,8 @@ class TestEventCashBox:
                 eid,
                 options=[selectinload(Event.cashbox).selectinload(CashBox.entries)],
             )
+            assert e is not None
+            assert e.cashbox is not None
             assert e.cashbox.discrepancy == Decimal("-1.00")
 
     def test_member_cannot_open_cashbox(

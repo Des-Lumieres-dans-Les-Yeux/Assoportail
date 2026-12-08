@@ -272,6 +272,7 @@ class TestAdminResetPassword:
 
         with app.app_context():
             user = _db.session.get(User, member_user.id)
+            assert user is not None
             user.must_change_password = False
             _db.session.commit()
 
@@ -282,4 +283,5 @@ class TestAdminResetPassword:
 
         with app.app_context():
             user = _db.session.get(User, member_user.id)
+            assert user is not None
             assert user.must_change_password is True

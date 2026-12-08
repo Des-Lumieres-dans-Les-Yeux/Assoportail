@@ -62,6 +62,7 @@ class TestMembershipStatus:
         mid = _add_membership(app, member_user.id)
         with app.app_context():
             m = _db.session.get(Membership, mid)
+            assert m is not None
             assert m.status == MembershipStatus.ACTIVE
 
     def test_expired_membership_has_status_expired(self, app: Flask, member_user: UserInfo) -> None:
@@ -69,6 +70,7 @@ class TestMembershipStatus:
         mid = _add_membership(app, member_user.id, expired=True)
         with app.app_context():
             m = _db.session.get(Membership, mid)
+            assert m is not None
             assert m.status == MembershipStatus.EXPIRED
 
     def test_pending_membership_has_status_pending(self, app: Flask, member_user: UserInfo) -> None:
@@ -76,6 +78,7 @@ class TestMembershipStatus:
         mid = _add_membership(app, member_user.id, pending=True)
         with app.app_context():
             m = _db.session.get(Membership, mid)
+            assert m is not None
             assert m.status == MembershipStatus.PENDING
 
     def test_status_expression_filters_active(self, app: Flask, member_user: UserInfo) -> None:
@@ -274,6 +277,7 @@ class TestMemberEdit:
 
         with app.app_context():
             user = _db.session.get(User, member_user.id)
+            assert user is not None
             assert user.first_name == "Alicia"
             assert user.phone == "0601020304"
 
@@ -297,6 +301,7 @@ class TestMemberEdit:
         )
         with app.app_context():
             user = _db.session.get(User, member_user.id)
+            assert user is not None
             assert user.is_active is False
 
 

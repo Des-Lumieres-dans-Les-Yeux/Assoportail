@@ -24,6 +24,7 @@ def _captcha_data(app: Flask, a: int = 4, b: int = 3) -> dict:
     key = app.secret_key
     if isinstance(key, str):
         key = key.encode()
+    assert key is not None
     ts = int(time.time())
     token = hmac.new(key, f"{a},{b},{ts}".encode(), hashlib.sha256).hexdigest()
     return {
@@ -146,6 +147,7 @@ class TestInstallationRequestAdmin:
 
         with app.app_context():
             req = _db.session.get(InstallationRequest, req_id)
+            assert req is not None
             assert req.status == "approved"
             assert req.created_center_id is not None
 
@@ -165,6 +167,7 @@ class TestInstallationRequestAdmin:
 
         with app.app_context():
             req = _db.session.get(InstallationRequest, req_id)
+            assert req is not None
             assert req.status == "rejected"
             assert req.created_center_id is None
 
@@ -267,7 +270,7 @@ class TestMailingPlaceholderTags:
             full_text = ""
             for part in msg.walk():
                 payload = part.get_payload(decode=True)
-                if payload:
+                if isinstance(payload, bytes):
                     full_text += payload.decode("utf-8", errors="replace")
 
             # Both tokens must appear somewhere in the decoded message body

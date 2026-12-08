@@ -89,6 +89,7 @@ class TestProfileEdit:
         assert resp.status_code == 200
         with app.app_context():
             user = db.session.get(User, member_user.id)
+            assert user is not None
             assert user.first_name == "AliceModified"
             assert user.phone == "0612345678"
             db.session.remove()
@@ -109,6 +110,7 @@ class TestProfileEdit:
         assert resp.status_code == 200
         with app.app_context():
             user = db.session.get(User, member_user.id)
+            assert user is not None
             assert user.email == "membre@test.com"  # unchanged
             db.session.remove()
 
@@ -161,6 +163,7 @@ class TestCashboxReset:
         assert resp.status_code == 200
         with app.app_context():
             event = db.session.get(Event, eid, options=[selectinload(Event.cashbox)])
+            assert event is not None
             assert event.cashbox is None
             db.session.remove()
 
@@ -182,6 +185,7 @@ class TestVolunteerFlow:
         assert resp.status_code == 200
         with app.app_context():
             event = db.session.get(Event, eid)
+            assert event is not None
             assert event.volunteer_token is not None
             db.session.remove()
 
@@ -192,6 +196,7 @@ class TestVolunteerFlow:
         bureau_client.post(f"/events/{eid}/volunteer-link")
         with app.app_context():
             event = db.session.get(Event, eid)
+            assert event is not None
             token = event.volunteer_token
             db.session.remove()
 
@@ -207,6 +212,7 @@ class TestVolunteerFlow:
         bureau_client.post(f"/events/{eid}/volunteer-link")
         with app.app_context():
             event = db.session.get(Event, eid)
+            assert event is not None
             token = event.volunteer_token
             db.session.remove()
 
@@ -233,6 +239,7 @@ class TestVolunteerFlow:
         bureau_client.post(f"/events/{eid}/volunteer-link")
         with app.app_context():
             event = db.session.get(Event, eid)
+            assert event is not None
             token = event.volunteer_token
             db.session.remove()
 
@@ -244,6 +251,7 @@ class TestVolunteerFlow:
             vol = db.session.scalars(
                 db.select(EventVolunteer).where(EventVolunteer.email == "vol@test.fr")
             ).first()
+            assert vol is not None
             personal_token = vol.personal_token
             db.session.remove()
 
@@ -254,6 +262,7 @@ class TestVolunteerFlow:
             vol = db.session.scalars(
                 db.select(EventVolunteer).where(EventVolunteer.email == "vol@test.fr")
             ).first()
+            assert vol is not None
             assert vol.confirmed
             db.session.remove()
 
@@ -398,6 +407,7 @@ class TestVolunteerHours:
                     selectinload(Event.slots).selectinload(EventSlot.volunteer_availabilities),
                 ],
             )
+            assert event is not None
             # 4 hours * 1 person = 4.0h
             assert event.volunteer_hours == 4.0
             db.session.remove()

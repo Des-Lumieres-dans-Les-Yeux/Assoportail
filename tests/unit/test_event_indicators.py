@@ -31,6 +31,8 @@ def test_unique_participants_count(app, sample_event, member_user, bureau_user):
     with app.app_context():
         event = _db.session.get(Event, sample_event)
         member = _db.session.get(User, member_user.id)
+        assert event is not None
+        assert member is not None
 
         # 1. Add to attendees
         event.attendees.append(member)
@@ -39,6 +41,7 @@ def test_unique_participants_count(app, sample_event, member_user, bureau_user):
 
         # 2. Add another member via slot (not in attendees)
         bureau = _db.session.get(User, bureau_user.id)
+        assert bureau is not None
         slot = EventSlot(
             event_id=event.id,
             slot_date=date(2026, 5, 10),
@@ -89,6 +92,9 @@ def test_unique_confirmed_count(app, sample_event, member_user, bureau_user):
         event = _db.session.get(Event, sample_event)
         member = _db.session.get(User, member_user.id)
         bureau = _db.session.get(User, bureau_user.id)
+        assert event is not None
+        assert member is not None
+        assert bureau is not None
 
         slot1 = EventSlot(
             event_id=event.id,

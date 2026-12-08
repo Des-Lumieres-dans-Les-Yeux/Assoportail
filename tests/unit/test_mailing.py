@@ -203,6 +203,7 @@ class TestCampaignEdit:
         )
         with app.app_context():
             campaign = _db.session.get(MailingCampaign, cid)
+            assert campaign is not None
             assert campaign.name == "Campagne révisée"
             assert campaign.subject == "Nouveau sujet"
             assert campaign.status == CampaignStatus.DRAFT.value
@@ -232,6 +233,7 @@ class TestCampaignEdit:
 
         with app.app_context():
             campaign = _db.session.get(MailingCampaign, cid)
+            assert campaign is not None
             assert campaign.name == "Campagne envoyée"  # unchanged
 
     def test_edit_nonexistent_campaign_returns_404(self, bureau_client: FlaskClient) -> None:
@@ -266,6 +268,7 @@ class TestCampaignEdit:
         )
         with app.app_context():
             campaign = _db.session.get(MailingCampaign, cid)
+            assert campaign is not None
             assert campaign.status == CampaignStatus.SCHEDULED.value
             assert campaign.scheduled_at is not None
 
@@ -278,6 +281,7 @@ class TestCampaignEdit:
         )
         with app.app_context():
             campaign = _db.session.get(MailingCampaign, cid)
+            assert campaign is not None
             campaign.scheduled_at = datetime(2026, 6, 15, 10, 0, tzinfo=UTC)
             _db.session.commit()
 
@@ -295,6 +299,7 @@ class TestCampaignEdit:
         )
         with app.app_context():
             campaign = _db.session.get(MailingCampaign, cid)
+            assert campaign is not None
             assert campaign.status == CampaignStatus.DRAFT.value
             assert campaign.scheduled_at is None
 

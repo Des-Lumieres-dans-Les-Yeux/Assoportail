@@ -54,6 +54,7 @@ def test_send_campaign_success(app: Flask, bureau_user: UserInfo, member_user: U
             # 3. Verify DB state
             db.session.expire_all()
             updated_campaign = db.session.get(MailingCampaign, campaign_id)
+            assert updated_campaign is not None
             assert updated_campaign.status == CampaignStatus.SENT.value
             assert updated_campaign.stats_sent == 1
 
@@ -111,6 +112,7 @@ def test_send_campaign_handles_already_begun_session(
 
         db.session.expire_all()
         updated_campaign = db.session.get(MailingCampaign, campaign_id)
+        assert updated_campaign is not None
         assert updated_campaign.status == CampaignStatus.SENT.value
 
 
@@ -149,7 +151,9 @@ def test_send_recipients_batch_leaves_remaining_and_keeps_sending(
 
         db.session.expire_all()
         # Still sending — only finalised once nothing is pending.
-        assert db.session.get(MailingCampaign, campaign_id).status == CampaignStatus.SENDING.value
+        current = db.session.get(MailingCampaign, campaign_id)
+        assert current is not None
+        assert current.status == CampaignStatus.SENDING.value
 
         # Drain the rest: two more batches → campaign finalises as SENT.
         _send_recipients(campaign_id, mock_client, batch_size=2)
@@ -158,6 +162,7 @@ def test_send_recipients_batch_leaves_remaining_and_keeps_sending(
         assert final["remaining"] == 0
         db.session.expire_all()
         done = db.session.get(MailingCampaign, campaign_id)
+        assert done is not None
         assert done.status == CampaignStatus.SENT.value
         assert done.stats_sent == 5
 
@@ -209,6 +214,7 @@ def test_send_campaign_skips_when_already_locked(app: Flask, bureau_user: UserIn
             recipient = db.session.scalars(
                 db.select(MailingRecipient).where(MailingRecipient.campaign_id == campaign_id)
             ).first()
+            assert recipient is not None
             assert recipient.status == RecipientStatus.PENDING.value
         finally:
             holder.exec_driver_sql(

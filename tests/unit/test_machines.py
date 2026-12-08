@@ -64,6 +64,7 @@ def _install(app: Flask, machine_id: int, center_id: int) -> int:
             installed_at=date.today() - timedelta(days=10),
         )
         machine = _db.session.get(Machine, machine_id)
+        assert machine is not None
         machine.status = MachineStatus.INSTALLED
         _db.session.add(inst)
         _db.session.commit()
@@ -170,6 +171,7 @@ class TestMachineInstallation:
             assert inst is not None
             assert inst.center_id == cid
             machine = _db.session.get(Machine, mid)
+            assert machine is not None
             assert machine.status == MachineStatus.INSTALLED
 
     def test_moving_installed_machine_moves_directly(
@@ -204,6 +206,7 @@ class TestMachineInstallation:
             assert active is not None
             assert active.center_id == cid2
             machine = _db.session.get(Machine, mid)
+            assert machine is not None
             assert machine.status == MachineStatus.INSTALLED
 
     def test_install_saves_web_link(self, app: Flask, bureau_client: FlaskClient) -> None:
@@ -324,8 +327,10 @@ class TestMachineInstallation:
 
         with app.app_context():
             inst = _db.session.get(MachineInstallation, inst_id)
+            assert inst is not None
             assert inst.removed_at == removal_date
             machine = _db.session.get(Machine, mid)
+            assert machine is not None
             assert machine.status == MachineStatus.STOCK
 
     def test_machine_can_be_reinstalled_after_removal(
@@ -460,6 +465,7 @@ class TestMaintenanceRecords:
             assert record is not None
             assert record.status.value == "open"
             machine = _db.session.get(Machine, mid)
+            assert machine is not None
             assert machine.status == MachineStatus.MAINTENANCE
 
     def test_member_with_machines_permission_can_resolve_maintenance(self, app: Flask) -> None:
@@ -488,6 +494,7 @@ class TestMaintenanceRecords:
         assert response.status_code in {301, 302}
         with app.app_context():
             record = _db.session.get(MaintenanceRecord, rid)
+            assert record is not None
             assert record.status.value == "resolved"
             assert record.resolution_comment == "Carte mère remplacée"
 
@@ -508,6 +515,7 @@ class TestCenterStatusOnRemoval:
 
         with app.app_context():
             center = _db.session.get(Center, cid)
+            assert center is not None
             assert center.status == CenterStatus.ACTIVE
 
     def test_removal_can_explicitly_inactivate_center(
@@ -528,6 +536,7 @@ class TestCenterStatusOnRemoval:
 
         with app.app_context():
             center = _db.session.get(Center, cid)
+            assert center is not None
             assert center.status == CenterStatus.INACTIVE
 
     def test_reinstall_at_inactive_center_reactivates_it(
@@ -538,6 +547,7 @@ class TestCenterStatusOnRemoval:
         cid = _make_center(app)
         with app.app_context():
             center = _db.session.get(Center, cid)
+            assert center is not None
             center.status = CenterStatus.INACTIVE
             _db.session.commit()
 
@@ -554,6 +564,8 @@ class TestCenterStatusOnRemoval:
 
         with app.app_context():
             center = _db.session.get(Center, cid)
+            assert center is not None
             assert center.status == CenterStatus.ACTIVE
             machine = _db.session.get(Machine, mid)
+            assert machine is not None
             assert machine.status == MachineStatus.INSTALLED

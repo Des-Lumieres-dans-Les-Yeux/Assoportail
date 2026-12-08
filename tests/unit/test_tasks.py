@@ -124,6 +124,7 @@ class TestTaskClaim:
         assert response.status_code in {301, 302}
         with app.app_context():
             t = _db.session.get(Task, tid)
+            assert t is not None
             assert t.assigned_to_id == member_user.id
             assert t.status == TaskStatus.IN_PROGRESS
 
@@ -134,6 +135,7 @@ class TestTaskClaim:
         auth_client.post(f"/tasks/{tid}/claim")
         with app.app_context():
             t = _db.session.get(Task, tid)
+            assert t is not None
             assert t.assigned_to_id == bureau_user.id  # unchanged
 
     def test_cannot_claim_done_task(
@@ -143,6 +145,7 @@ class TestTaskClaim:
         auth_client.post(f"/tasks/{tid}/claim")
         with app.app_context():
             t = _db.session.get(Task, tid)
+            assert t is not None
             assert t.assigned_to_id is None  # unchanged
 
 
@@ -162,6 +165,7 @@ class TestTaskStatusTransition:
         )
         with app.app_context():
             t = _db.session.get(Task, tid)
+            assert t is not None
             assert t.status == TaskStatus.DONE
             assert t.completed_at is not None
 
@@ -172,6 +176,7 @@ class TestTaskStatusTransition:
         bureau_client.post(f"/tasks/{tid}/status", data={"status": "open"})
         with app.app_context():
             t = _db.session.get(Task, tid)
+            assert t is not None
             assert t.status == TaskStatus.OPEN
             assert t.completed_at is None
 
@@ -241,6 +246,7 @@ class TestTaskComments:
         )
         with app.app_context():
             t = _db.session.get(Task, tid)
+            assert t is not None
             assert t.status == TaskStatus.OPEN  # a comment never closes the task
             credit = _db.session.execute(
                 _db.select(VolunteerCredit).where(VolunteerCredit.task_id == tid)
@@ -269,6 +275,7 @@ class TestTaskComplete:
             from app.models.volunteer_credit import VolunteerCredit
 
             t = _db.session.get(Task, tid)
+            assert t is not None
             assert t.status == TaskStatus.DONE
             assert t.completed_at is not None
             comment = _db.session.execute(
@@ -290,6 +297,7 @@ class TestTaskComplete:
             from app.models.volunteer_credit import VolunteerCredit
 
             t = _db.session.get(Task, tid)
+            assert t is not None
             assert t.status == TaskStatus.DONE
             assert (
                 _db.session.execute(

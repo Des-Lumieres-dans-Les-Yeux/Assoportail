@@ -131,6 +131,7 @@ class TestMeetingEdit:
         )
         with app.app_context():
             m = _db.session.get(Meeting, mid)
+            assert m is not None
             assert m.minutes == "Décision : acheter 2 flippers."
 
     def test_member_cannot_edit(
@@ -161,6 +162,7 @@ class TestMeetingAttendees:
         )
         with app.app_context():
             m = _db.session.get(Meeting, mid, options=[selectinload(Meeting.attendees)])
+            assert m is not None
             assert any(a.id == member_user.id for a in m.attendees)
 
     def test_adding_same_attendee_twice_is_idempotent(
@@ -178,6 +180,7 @@ class TestMeetingAttendees:
         )
         with app.app_context():
             m = _db.session.get(Meeting, mid, options=[selectinload(Meeting.attendees)])
+            assert m is not None
             assert len([a for a in m.attendees if a.id == member_user.id]) == 1
 
     def test_bureau_can_remove_attendee(
@@ -191,6 +194,7 @@ class TestMeetingAttendees:
         bureau_client.post(f"/meetings/{mid}/attendees/{member_user.id}/remove")
         with app.app_context():
             m = _db.session.get(Meeting, mid, options=[selectinload(Meeting.attendees)])
+            assert m is not None
             assert not any(a.id == member_user.id for a in m.attendees)
 
     def test_member_cannot_add_attendee(
@@ -228,6 +232,7 @@ class TestMeetingTaskLinking:
         )
         with app.app_context():
             m = _db.session.get(Meeting, mid, options=[selectinload(Meeting.tasks)])
+            assert m is not None
             assert any(t.id == tid for t in m.tasks)
 
     def test_bureau_can_unlink_task(
@@ -242,12 +247,15 @@ class TestMeetingTaskLinking:
         with app.app_context():
             m = _db.session.get(Meeting, mid, options=[selectinload(Meeting.tasks)])
             task = _db.session.get(Task, tid)
+            assert m is not None
+            assert task is not None
             m.tasks.append(task)
             _db.session.commit()
         # Unlink
         bureau_client.post(f"/meetings/{mid}/tasks/{tid}/unlink")
         with app.app_context():
             m = _db.session.get(Meeting, mid, options=[selectinload(Meeting.tasks)])
+            assert m is not None
             assert not any(t.id == tid for t in m.tasks)
 
     def test_linked_tasks_appear_on_detail_page(
@@ -261,6 +269,8 @@ class TestMeetingTaskLinking:
         with app.app_context():
             m = _db.session.get(Meeting, mid, options=[selectinload(Meeting.tasks)])
             task = _db.session.get(Task, tid)
+            assert m is not None
+            assert task is not None
             m.tasks.append(task)
             _db.session.commit()
         response = auth_client.get(f"/meetings/{mid}")

@@ -26,6 +26,7 @@ def _set_feedback_token(app: Flask, center_id: int) -> str:
     token = secrets.token_urlsafe(32)
     with app.app_context():
         center = _db.session.get(Center, center_id)
+        assert center is not None
         center.feedback_token = token
         _db.session.commit()
     return token
@@ -137,6 +138,7 @@ class TestCenterEdit:
         )
         with app.app_context():
             c = _db.session.get(Center, cid)
+            assert c is not None
             assert c.status == CenterStatus.ACTIVE
             assert c.blog_link == "https://blog.asso.example.org/centre-chu-nord"
 
@@ -213,6 +215,7 @@ class TestFeedbackModeration:
 
         with app.app_context():
             fb = _db.session.get(CenterFeedback, fb_id)
+            assert fb is not None
             assert fb.is_published is True
             assert fb.published_at is not None
 
@@ -224,6 +227,7 @@ class TestFeedbackModeration:
 
         with app.app_context():
             fb = _db.session.get(CenterFeedback, fb_id)
+            assert fb is not None
             assert fb.is_published is False
 
     def test_guestbook_shows_only_published(self, app: Flask, auth_client: FlaskClient) -> None:
@@ -355,6 +359,7 @@ class TestConventionGeneration:
 
         with app.test_request_context():
             center = _center_with_convention_data(cid)
+            assert center is not None
             html = _render_convention_html(center)
 
         assert "Clinique du Lac" in html
@@ -378,6 +383,7 @@ class TestAfficheGeneration:
 
         with app.test_request_context():
             center = _db.session.get(CenterModel, cid)
+            assert center is not None
             html = _render_affiche_html(center)
             breakdown_url = url_for(
                 "machines.public_breakdown", token=center.breakdown_token, _external=True
@@ -395,6 +401,7 @@ class TestAfficheGeneration:
         cid = _make_center(app, name="Centre Token")
         with app.test_request_context():
             center = _db.session.get(Center, cid)
+            assert center is not None
             first = _ensure_center_breakdown_token(center)
             second = _ensure_center_breakdown_token(center)
         assert first == second
@@ -475,6 +482,7 @@ class TestCenterDetailPreselect:
         cid = _make_center(app)
         with app.app_context():
             center = _db.session.get(Center, cid)
+            assert center is not None
             center.latitude = 48.8566
             center.longitude = 2.3522
             inst = MachineInstallation(
@@ -498,6 +506,7 @@ class TestCenterDetailPreselect:
         cid = _make_center(app)
         with app.app_context():
             center = _db.session.get(Center, cid)
+            assert center is not None
             center.latitude = 48.8566
             center.longitude = 2.3522
             center.blog_link = "https://blog.asso.example.org/centre-historique"

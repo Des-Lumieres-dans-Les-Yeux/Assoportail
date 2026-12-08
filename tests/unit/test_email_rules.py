@@ -233,6 +233,7 @@ class TestApplyRulesToEmail:
         """A categorize action sets InboundEmail.category."""
         with app.app_context():
             user = _db.session.get(User, bureau_user.id)
+            assert user is not None
             email = InboundEmail(
                 gmail_message_id="cat-test-001",
                 subject="Facture électricité",
@@ -265,6 +266,7 @@ class TestApplyRulesToEmail:
         """A create_task action inserts a Task and links it to the email."""
         with app.app_context():
             user = _db.session.get(User, bureau_user.id)
+            assert user is not None
             email = InboundEmail(
                 gmail_message_id="task-test-001",
                 subject="Panne grave sur le flipper",
@@ -301,6 +303,7 @@ class TestApplyRulesToEmail:
         """An inactive rule is skipped even when conditions match."""
         with app.app_context():
             user = _db.session.get(User, bureau_user.id)
+            assert user is not None
             email = InboundEmail(
                 gmail_message_id="inactive-test-001",
                 subject="Panne machine",
@@ -332,6 +335,7 @@ class TestApplyRulesToEmail:
         """A rule whose conditions don't match produces no EmailRuleLog."""
         with app.app_context():
             user = _db.session.get(User, bureau_user.id)
+            assert user is not None
             email = InboundEmail(
                 gmail_message_id="nomatch-test-001",
                 subject="Réunion mensuelle",
