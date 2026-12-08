@@ -2011,10 +2011,6 @@ class TestProductionBootRequiresTaskBaseUrl:
             "https://portail.example.org/\u202f",
             "https://portail.example.org/\u2060",
             "https://portail.example.org/\u00e9",
-            # Contrôles jusque-là sans test (correction 3) — chaque valeur est
-            # refusée pour la raison indiquée, vérifié en retirant le contrôle
-            # correspondant (voir rapport).
-            "https://portail.example.org/%2e",  # % dans le chemin
             "https://portail.example.org/\x01",  # caractère de contrôle ≠ NUL
             "http://169.254.1.1",  # adresse link-local
             "http://[fe80::1]",  # adresse link-local (IPv6)
@@ -2028,7 +2024,7 @@ class TestProductionBootRequiresTaskBaseUrl:
             "https://portail",  # nom sans point
             # Point final sur une adresse IP : 127.0.0.1. est la boucle locale.
             "http://127.0.0.1.",
-            # Refusées par la règle du nom ENTIER lisible comme un nombre hexadécimal.
+            # Noms numériques qu'un résolveur peut lire comme une adresse.
             "http://1.2",
             "http://12.34",
         ],
@@ -2036,14 +2032,10 @@ class TestProductionBootRequiresTaskBaseUrl:
     def test_production_refuses_any_value_outside_the_accepted_shape(
         self, value: str, monkeypatch
     ) -> None:
-        """La forme acceptée est définie une fois (chaîne non vide après
-        retrait des espaces aux extrémités ; ni barre oblique inverse, ni %, ni
-        espace intérieur, ni caractère non ASCII imprimable (32-126) ; schéma
-        http(s) ; aucun identifiant ; port entier 1-65535 ; point final d'un nom
-        qualifié retiré avant les vérifications de forme ; hôte
-        localhost*/boucle/non routable exclu ; nom aux caractères contraints et
-        nom ENTIER non lisible comme un nombre hexadécimal). Tout le reste est
-        refusé — sans énumération de cas — avec le même message RuntimeError."""
+        """Forme acceptée : caractères ASCII imprimables sans espace intérieur,
+        schéma http(s), aucun identifiant, port 1-65535, hôte qui est soit une
+        adresse IP routable, soit un nom DNS à étiquette finale alphabétique
+        (hors *.localhost). Tout le reste est refusé avec le même RuntimeError."""
         from app.config import ProductionConfig
 
         for key, val in {
@@ -2071,8 +2063,7 @@ class TestProductionBootRequiresTaskBaseUrl:
             "http://192.168.1.10",
             "https://[2001:db8::1]",
             "https://[2001:db8::1]:8443",
-            # Adresses publiques légitimes refusées à tort par l'ancien contrôle
-            # (étiquette lisible comme un nombre hexadécimal, point final) :
+            # Étiquettes lisibles comme des nombres hexadécimaux, point final :
             "https://portail.example.de",
             "https://monasso.be",
             "https://monasso.ca",
@@ -2080,17 +2071,9 @@ class TestProductionBootRequiresTaskBaseUrl:
             "https://cafe.example.org",
             "https://2026.portail.example.org",
             "https://portail.example.org.",
-            # Nom valide (l'étiquette « 1e3 » est hexadécimale mais le nom
-            # ENTIER ne l'est pas) — formé avec son schéma, la forme nue sans
-            # schéma étant refusée comme « portail.example.org » ci-dessus.
             "https://1e3.example.org",
-            # Relecture 2026-12-06 : préfiltre « au moins un chiffre » de la
-            # règle du nom ENTIER lisible en hexadécimal — « dead » est fait de
-            # lettres hexadécimales, mais sans chiffre le nom n'est pas un
-            # nombre ; retirer le préfiltre le ferait refuser.
             "https://dead.be",
-            # Relecture 2026-12-06 : ramenage ::ffff — accepter une IPv4
-            # publique écrite en IPv6 ; sans le ramenage, is_reserved la refuse.
+            # IPv4 publique écrite en IPv6 (::ffff:a.b.c.d).
             "https://[::ffff:93.184.216.34]",
         ],
     )

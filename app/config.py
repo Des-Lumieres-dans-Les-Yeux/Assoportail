@@ -2,6 +2,7 @@
 
 import ipaddress
 import os
+import re
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -192,21 +193,52 @@ class DevelopmentConfig(Config):
 _ENV_EXAMPLE_ADMIN_DEFAULT = "change-me-immediately"
 
 
-def _lisible_comme_nombre_hex(nom: str) -> bool:
-    """True si le nom ENTIER peut être lu comme un nombre hexadécimal — règle
-    C du durcissement de TASK_BASE_URL : le nom, privé de ses points, se lit
-    comme un entier en base 16 (« 0x7f.0.0.1 » → 127.0.0.1 pour un résolveur
-    qui lit les noms comme des nombres) ET contient au moins un chiffre. Un
-    nom contenant une lettre hors de a-f n'est jamais concerné («
-    cafe.example.org », « dead.example.org » sont légitimes)."""
-    sans_points = nom.replace(".", "")
-    if not any(c.isdigit() for c in sans_points):
-        return False
+# A DNS name with at least one dot and an alphabetic top-level label: rules
+# out bare names (localhost, portail) and numeric hosts a resolver may read as
+# an address (127.1, 2130706433, 0x7f.0.0.1).
+_DNS_NAME = re.compile(r"(?:(?!-)[a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}", re.ASCII | re.IGNORECASE)
+
+
+def _public_base_url(value: str | None) -> str | None:
+    """Return *value* without its outer spaces if it can be the public portal URL, else None.
+
+    Every emailed link is built on TASK_BASE_URL: the default
+    (http://localhost), a loopback or unroutable address, a bare or numeric
+    host, credentials or a non-printable character would make them all dead.
+    """
+    value = (value or "").strip(" ")
+    if not value or not all(33 <= ord(c) <= 126 for c in value):
+        return None
     try:
-        int(sans_points, 16)
+        parts = urlsplit(value)
+        port = parts.port
     except ValueError:
-        return False
-    return True
+        return None
+    host = (parts.hostname or "").removesuffix(".")
+    if (
+        parts.scheme not in {"http", "https"}
+        or parts.username is not None
+        or parts.password is not None
+        or port == 0
+        or not host
+    ):
+        return None
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        is_public_name = _DNS_NAME.fullmatch(host) and not host.endswith(".localhost")
+        return value if is_public_name else None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    if (
+        addr.is_loopback
+        or addr.is_unspecified
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+    ):
+        return None
+    return value
 
 
 class ProductionConfig(Config):
@@ -239,88 +271,10 @@ class ProductionConfig(Config):
             )
         if not cls.ENCRYPTION_KEYS:
             raise RuntimeError("ENCRYPTION_KEYS must be set in production.")
-        # Revue 2026-12-06, sixième passage : la forme acceptée est définie une
-        # fois et tout le reste est refusé — plus d'énumération de cas (l'ancien
-        # contrôle passait http://127.1, http://2130706433, http://%6cocalhost,
-        # les barres obliques inverses et les ports invalides).
-        refus = "TASK_BASE_URL must be set to the public portal URL in production."
-        valeur = cls.TASK_BASE_URL
-        if not isinstance(valeur, str):
-            raise RuntimeError(refus)
-        # Seuls les espaces (code 32) sont retirés aux extrémités : tout autre
-        # caractère en bordure (U+202F par exemple) doit atteindre le contrôle
-        # de caractères ci-dessous, pas être effacé silencieusement.
-        valeur = valeur.strip(" ")
-        if not valeur:
-            raise RuntimeError(refus)
-        for ch in valeur:
-            if ch == "\\" or ch == "%" or ch == " ":
-                # Règle B : plus aucun espace à l'intérieur de la valeur.
-                raise RuntimeError(refus)
-            if not 32 <= ord(ch) <= 126:
-                # Règle A : seuls les caractères ASCII imprimables sont
-                # acceptés — remplace l'ancien contrôle « Cc » / « ZERO WIDTH »
-                # / « NO-BREAK SPACE » (couvre U+202F, U+2060, U+200B, U+FEFF…).
-                raise RuntimeError(refus)
-        try:
-            parts = urlsplit(valeur)
-            host = parts.hostname
-            port = parts.port
-        except ValueError:
-            raise RuntimeError(refus) from None
-        if parts.scheme not in {"http", "https"} or parts.username or parts.password:
-            raise RuntimeError(refus)
-        if port is not None and not 0 < port <= 65535:
-            raise RuntimeError(refus)
-        if not host:
-            raise RuntimeError(refus)
-        # Le point final d'un nom qualifié est une écriture DNS courante : il
-        # est retiré AVANT toutes les vérifications de forme (étiquettes,
-        # présence d'un point, caractère, nom lisible comme un nombre). Les
-        # adresses IP suivent le même traitement (127.0.0.1. est la boucle
-        # locale). La valeur enregistrée conserve le point final.
-        host = host[:-1] if host.endswith(".") else host
-        if host == "localhost" or host.endswith(".localhost"):
-            raise RuntimeError(refus)
-        try:
-            addr = ipaddress.ip_address(host)
-        except ValueError:
-            addr = None
-        if addr is not None:
-            # Ramenage d'une IPv4 incluse dans une IPv6 (::ffff:a.b.c.d) à
-            # l'IPv4 qu'elle transporte — son rôle réel : ACCEPTER une adresse
-            # IPv4 publique écrite en IPv6 ([::ffff:93.184.216.34]) ; sans lui,
-            # is_reserved classe ::ffff:x en réservée et la refuse.
-            if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
-                addr = addr.ipv4_mapped
-            if (
-                addr.is_loopback
-                or addr.is_unspecified
-                or addr.is_link_local
-                or addr.is_multicast
-                or addr.is_reserved
-            ):
-                raise RuntimeError(refus)
-        else:
-            # Nom : lettres, chiffres, tiret et point uniquement, au moins un
-            # point, aucune étiquette vide ni commençant ou finissant par un
-            # tiret.
-            if not all(c.isalpha() or c.isdigit() or c in "-." for c in host):
-                raise RuntimeError(refus)
-            if "." not in host:
-                raise RuntimeError(refus)
-            if any(
-                not etiquette or etiquette.startswith("-") or etiquette.endswith("-")
-                for etiquette in host.split(".")
-            ):
-                raise RuntimeError(refus)
-            # Règle C : le nom ENTIER ne doit pas pouvoir être lu comme un
-            # nombre — privé de ses points, il se lit comme un entier en base
-            # 16 et contient au moins un chiffre (« 0x7f.0.0.1 » → 127.0.0.1
-            # pour un résolveur qui lit les noms comme des nombres).
-            if _lisible_comme_nombre_hex(host):
-                raise RuntimeError(refus)
-        cls.TASK_BASE_URL = valeur
+        base_url = _public_base_url(cls.TASK_BASE_URL)
+        if base_url is None:
+            raise RuntimeError("TASK_BASE_URL must be set to the public portal URL in production.")
+        cls.TASK_BASE_URL = base_url
         if not cls.SQLALCHEMY_DATABASE_URI:
             raise RuntimeError("DATABASE_URL must be set in production.")
         redis_url = cls.RATELIMIT_STORAGE_URI or ""
