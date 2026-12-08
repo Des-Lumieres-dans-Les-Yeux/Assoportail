@@ -38,6 +38,11 @@ ignore = [
 [tool.ruff.lint.isort]
 known-first-party = ["app"]
 
+[tool.ty.environment]
+# .venv squelette re-crepee le 08/12 (sans deps) : on epingle le venv test REEL,
+# sinon ty retombe sur l'heuristique et produit 589 faux import-not-found.
+python = ".testenv/bin/python"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
