@@ -261,6 +261,14 @@ def _limiter_key() -> str:
     return effective_client_ip() or ""
 
 
+def token_route_limiter_key() -> str:
+    """Rate-limit key of the public token routes: client address + token."""
+    from flask import request
+
+    token = (request.view_args or {}).get("token", "")
+    return f"{request.remote_addr}:{token}"
+
+
 limiter = Limiter(key_func=_limiter_key, default_limits_exempt_when=_skip_limiter_if_bureau)
 csrf = CSRFProtect()
 

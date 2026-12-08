@@ -25,7 +25,7 @@ from app.blueprints.centers.forms import (
 )
 from app.blueprints.documents.routes import _detect_mime
 from app.decorators import bureau_required, permission_required
-from app.extensions import db, limiter
+from app.extensions import db, limiter, token_route_limiter_key
 from app.models.center import (
     Center,
     CenterContact,
@@ -852,18 +852,8 @@ def generate_breakdown_link(center_id: int):
 # ---------------------------------------------------------------------------
 
 
-def _token_route_key() -> str:
-    """Clé flask-limiter des routes publiques à token : IP cliente + token.
-
-    view_args est toujours renseigné ici (le routage est résolu avant que
-    flask-limiter n'appelle key_func) ; ``.get`` défaut "" sinon, comme avant.
-    """
-    assert request.view_args is not None
-    return f"{request.remote_addr}:{request.view_args.get('token', '')}"
-
-
 @bp.route("/feedback/<token>", methods=["GET", "POST"])
-@limiter.limit("5 per hour", key_func=_token_route_key)
+@limiter.limit("5 per hour", key_func=token_route_limiter_key)
 def submit_feedback(token: str):
     """Public feedback form, identified by a permanent DB-stored token.
 
@@ -1599,7 +1589,7 @@ def cancel_signing_request(center_id: int, req_id: int):
 
 
 @bp.route("/sign/<token>", methods=["GET", "POST"])
-@limiter.limit("10 per hour", key_func=_token_route_key)
+@limiter.limit("10 per hour", key_func=token_route_limiter_key)
 def sign_document(token: str):
     """Public page: download the document and upload the signed copy."""
     req = db.session.scalars(db.select(SigningRequest).where(SigningRequest.token == token)).first()
@@ -1702,7 +1692,7 @@ def sign_document(token: str):
 
 
 @bp.route("/sign/<token>/document")
-@limiter.limit("30 per hour", key_func=_token_route_key)
+@limiter.limit("30 per hour", key_func=token_route_limiter_key)
 def sign_document_download(token: str):
     """Public download of the document to sign, authorised by the signing token."""
     from flask import send_file

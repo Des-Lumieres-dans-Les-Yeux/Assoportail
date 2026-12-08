@@ -23,7 +23,7 @@ from app.blueprints.machines.forms import (
     ResolveMaintenanceForm,
 )
 from app.decorators import any_permission_required, bureau_required, permission_required
-from app.extensions import db, limiter
+from app.extensions import db, limiter, token_route_limiter_key
 from app.models.center import Center, CenterFeedback, CenterStatus
 from app.models.document import Document, DocumentType, machine_documents
 from app.models.event import EventMachine
@@ -1307,18 +1307,8 @@ def carte_pdf(machine_id: int):
 # ---------------------------------------------------------------------------
 
 
-def _token_route_key() -> str:
-    """Clé flask-limiter des routes publiques à token : IP cliente + token.
-
-    view_args est toujours renseigné ici (le routage est résolu avant que
-    flask-limiter n'appelle key_func) ; ``.get`` défaut "" sinon, comme avant.
-    """
-    assert request.view_args is not None
-    return f"{request.remote_addr}:{request.view_args.get('token', '')}"
-
-
 @bp.route("/m/<token>/panne", methods=["GET", "POST"])
-@limiter.limit("5 per hour", methods=["POST"], key_func=_token_route_key)
+@limiter.limit("5 per hour", methods=["POST"], key_func=token_route_limiter_key)
 def public_machine_breakdown(token: str):
     """Public breakdown form for one machine, identified by its permanent token.
 
@@ -1359,7 +1349,7 @@ def public_machine_breakdown(token: str):
 
 
 @bp.route("/m/<token>/livre-or", methods=["GET", "POST"])
-@limiter.limit("5 per hour", methods=["POST"], key_func=_token_route_key)
+@limiter.limit("5 per hour", methods=["POST"], key_func=token_route_limiter_key)
 def public_machine_feedback(token: str):
     """Public guestbook form for one machine, identified by its permanent token.
 
