@@ -237,7 +237,10 @@ class MaintenanceRecord(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : met
         Integer, ForeignKey("machines.id", ondelete="CASCADE"), nullable=False, index=True
     )
     center_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("centers.id", ondelete="SET NULL"), nullable=True, index=True
+        Integer,
+        ForeignKey("centers.id", ondelete="SET NULL", name="fk_maintenance_records_center_id"),
+        nullable=True,
+        index=True,
     )
     status: Mapped[MaintenanceStatus] = mapped_column(
         Enum(
@@ -261,7 +264,10 @@ class MaintenanceRecord(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : met
     resolved_at: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     resolution_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolved_by_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_maintenance_records_resolved_by_id"),
+        nullable=True,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

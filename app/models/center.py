@@ -74,7 +74,9 @@ class Center(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     convention_document_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
+        Integer,
+        ForeignKey("documents.id", ondelete="SET NULL", name="fk_centers_convention_document_id"),
+        nullable=True,
     )
     feedback_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     breakdown_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)

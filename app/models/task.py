@@ -110,10 +110,16 @@ class Task(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
         Integer, ForeignKey("centers.id", ondelete="SET NULL"), nullable=True, index=True
     )
     source_event_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("events.id", ondelete="SET NULL"), nullable=True, index=True
+        Integer,
+        ForeignKey("events.id", ondelete="SET NULL", name="fk_tasks_source_event_id"),
+        nullable=True,
+        index=True,
     )
     machine_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("machines.id", ondelete="SET NULL"), nullable=True, index=True
+        Integer,
+        ForeignKey("machines.id", ondelete="SET NULL", name="fk_tasks_machine_id"),
+        nullable=True,
+        index=True,
     )
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
