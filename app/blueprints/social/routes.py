@@ -7,7 +7,7 @@ import logging
 import os
 import secrets
 from datetime import UTC, date, datetime
-from typing import cast
+from typing import TypedDict, cast
 from urllib.parse import quote
 
 from flask import abort, current_app, flash, redirect, render_template, request, url_for
@@ -809,6 +809,15 @@ def fb_select_page():
 # ---------------------------------------------------------------------------
 
 
+class _PendingLinkedinAccount(TypedDict):
+    """Entrée du stash session ``linkedin_pending_account`` (choix multi-pages)."""
+
+    org_id: str
+    org_name: str
+    access_token: str
+    refresh_token: str | None
+
+
 @bp.route("/accounts/linkedin/oauth/start")
 @bureau_required
 def linkedin_oauth_start():
@@ -886,7 +895,17 @@ def linkedin_oauth_callback():
             timeout=10,
         )
         r2.raise_for_status()
-        elements = r2.json().get("elements", [])
+        payload = r2.json()
+        elements = payload.get("elements", [])
+        paging_total = (payload.get("paging") or {}).get("total", 0)
+        if paging_total > 50:
+            # Seule la première page est traitée (spec 2026-12-08-linkedin-choix-page).
+            logger.warning(
+                "LinkedIn organizationAcls : paging.total=%d > 50, première page "
+                "seule traitée (%d elements).",
+                paging_total,
+                len(elements),
+            )
         if not elements:
             flash(
                 "Aucune page LinkedIn administrée par ce compte. "
@@ -896,33 +915,96 @@ def linkedin_oauth_callback():
             return redirect(url_for("social.list_accounts"))
 
         # urn:li:organization:12345 -> 12345
-        org_urn = elements[0]["organization"]
-        org_id = org_urn.rsplit(":", 1)[-1]
+        org_ids: list[str] = [element["organization"].rsplit(":", 1)[-1] for element in elements]
 
-        # Fetch the org name for a nice display label.
-        org_name = f"Organisation {org_id}"
-        try:
-            r3 = httpx.get(
-                f"https://api.linkedin.com/rest/organizations/{org_id}",
-                headers={
-                    "Authorization": f"Bearer {access_token}",
-                    "LinkedIn-Version": current_app.config["LINKEDIN_API_VERSION"],
-                },
-                timeout=10,
+        if len(org_ids) == 1:
+            # Une seule page administrée : flux inchangé, sauvegarde directe.
+            _save_linkedin_account(
+                org_ids[0],
+                access_token,
+                refresh_token,
+                _fetch_linkedin_org_name(org_ids[0], access_token),
             )
-            if r3.status_code == 200:
-                loc = r3.json().get("localizedName")
-                if loc:
-                    org_name = loc
-        except Exception:
-            logger.debug("LinkedIn org name fetch failed", exc_info=True)
-
-        _save_linkedin_account(org_id, access_token, refresh_token, org_name)
+        else:
+            # Plusieurs pages : l'utilisateur choisit. Jetons gardés en session
+            # (clé dédiée, pop à l'usage), jamais dans le HTML ni les URLs.
+            # Aucune écriture en base avant le choix.
+            session["linkedin_pending_account"] = [
+                _PendingLinkedinAccount(
+                    org_id=org_id,
+                    org_name=_fetch_linkedin_org_name(org_id, access_token),
+                    access_token=access_token,
+                    refresh_token=refresh_token,
+                )
+                for org_id in org_ids
+            ]
+            return redirect(url_for("social.linkedin_select_page"))
     except Exception as exc:
         logger.exception("LinkedIn OAuth failed")
         flash(f"Erreur OAuth LinkedIn : {exc}", "danger")
 
     return redirect(url_for("social.list_accounts"))
+
+
+# ---------------------------------------------------------------------------
+# LinkedIn page selection (when multiple pages)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/accounts/linkedin/select-page", methods=["GET", "POST"])
+@bureau_required
+def linkedin_select_page():
+    """Let the user pick which LinkedIn page to connect."""
+    from flask import session
+
+    pending: list[_PendingLinkedinAccount] = session.get("linkedin_pending_account", [])
+
+    if request.method == "POST":
+        chosen_id = request.form.get("org_id")
+        entry = next((item for item in pending if item["org_id"] == chosen_id), None)
+        if entry is None:
+            # Org jamais présentée (session expirée, stash déjà popé, ou id falsifié).
+            abort(400)
+        session.pop("linkedin_pending_account", None)
+        _save_linkedin_account(
+            entry["org_id"],
+            entry["access_token"],
+            entry["refresh_token"],
+            entry["org_name"],
+        )
+        return redirect(url_for("social.list_accounts"))
+
+    if not pending:
+        flash("Session expirée. Reconnectez LinkedIn.", "warning")
+        return redirect(url_for("social.list_accounts"))
+
+    # Seuls id + nom passent au template — les jetons restent en session.
+    return render_template(
+        "social/linkedin_select_page.html",
+        orgs=[{"id": item["org_id"], "name": item["org_name"]} for item in pending],
+    )
+
+
+def _fetch_linkedin_org_name(org_id: str, access_token: str) -> str:
+    """Nom réel de l'org (``localizedName``), fallback « Organisation {id} »."""
+    import httpx
+
+    try:
+        r = httpx.get(
+            f"https://api.linkedin.com/rest/organizations/{org_id}",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "LinkedIn-Version": current_app.config["LINKEDIN_API_VERSION"],
+            },
+            timeout=10,
+        )
+        if r.status_code == 200:
+            loc = r.json().get("localizedName")
+            if loc:
+                return str(loc)
+    except Exception:
+        logger.debug("LinkedIn org name fetch failed", exc_info=True)
+    return f"Organisation {org_id}"
 
 
 def _save_linkedin_account(
