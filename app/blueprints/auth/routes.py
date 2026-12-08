@@ -452,21 +452,22 @@ def create_user():
         # Unusable password: nobody knows it until the activation link is used.
         user.set_password(secrets.token_urlsafe(32))
 
+        db.session.add(user)
+        db.session.commit()
+
         from app.services.activation import queue_activation_email
 
         if not queue_activation_email(user):
-            # Revue 2026-12-06, point 1 : aucun e-mail d'activation possible —
-            # le compte serait inutilisable (mot de passe aléatoire inconnu,
-            # aucun lien). On ne le crée pas. (Correction 3 du second passage :
-            # False couvre aussi la panne du courtier de tâches.)
+            # Without an activation email the account would be unusable (random
+            # password, no link): it is removed.
+            db.session.delete(user)
+            db.session.commit()
             flash(
                 "Impossible d'envoyer l'e-mail d'activation (adresse du portail non "
                 "configurée ou file de tâches indisponible) : le compte n'a pas été créé.",
                 "danger",
             )
             return render_template("auth/register.html", form=form)
-        db.session.add(user)
-        db.session.commit()
 
         flash(
             f"Compte créé pour {user.full_name}. Un email avec un lien d'activation a été envoyé.",
@@ -531,24 +532,11 @@ def forgot_password():
         user = db.session.execute(db.select(User).filter_by(email=email_input)).scalar_one_or_none()
 
         if user and user.is_active:
-            token = _generate_reset_token(user.id)
-            # MD-4: the link is built on TASK_BASE_URL, never on the request
-            # Host; portal_url logs an error and returns None when unset.
-            from app.tasks.utils import portal_url
+            # The worker mints the link on TASK_BASE_URL, never on the
+            # request Host: the queue carries the user id only.
+            from app.tasks.notifications import send_password_reset_task
 
-            reset_url = portal_url("auth.reset_password", token=token)
-            if reset_url is not None:
-                # One-time use: record this token's hash; a new request
-                # invalidates every earlier link. A fresh reset also
-                # supersedes any pending activation link.
-                user.reset_token_hash = hashlib.sha256(token.encode()).hexdigest()
-                from app.services.activation import consume
-
-                consume(user)
-                db.session.commit()
-                from app.tasks.notifications import send_password_reset_task
-
-                send_password_reset_task.delay(user.id, reset_url)
+            send_password_reset_task.delay(user.id)
 
         # Always show the same message to prevent user enumeration
         flash(
@@ -697,26 +685,24 @@ def admin_reset_password(user_id: int):
     if user is None:
         abort(404)
 
-    user.set_password(secrets.token_urlsafe(32))
-    user.must_change_password = True
-    user.reset_token_hash = None
-    # MD-3: the bureau reset closes every session and revokes API tokens.
-    _invalidate_sessions_and_tokens(user)
-
     from app.services.activation import queue_activation_email
 
+    # Queued before the reset is written: if no email can go out, nothing
+    # changes. The worker only writes the activation columns, which this
+    # request leaves alone, so either commit order is safe.
     if not queue_activation_email(user):
-        # Revue 2026-12-06, point 1 : annuler la réinitialisation (rollback) —
-        # sinon le compte aurait un mot de passe aléatoire inconnu et aucun
-        # lien d'activation pour le remplacer. (Correction 3 du second passage :
-        # False couvre aussi la panne du courtier de tâches.)
-        db.session.rollback()
         flash(
             "Impossible d'envoyer l'e-mail d'activation (adresse du portail non "
             "configurée ou file de tâches indisponible) : le compte n'a pas été réinitialisé.",
             "danger",
         )
         return redirect(url_for("members.detail", user_id=user_id))
+
+    user.set_password(secrets.token_urlsafe(32))
+    user.must_change_password = True
+    user.reset_token_hash = None
+    # The bureau reset closes every session and revokes API tokens.
+    _invalidate_sessions_and_tokens(user)
     db.session.commit()
     flash(
         f"Compte de {user.full_name} réinitialisé. "

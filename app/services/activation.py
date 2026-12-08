@@ -1,9 +1,9 @@
-"""Account activation by link (spec 2026-12-05-auth-lot1, MD-1).
+"""Account activation by link.
 
 Bureau-created and bureau-reset accounts carry no usable password: a
 single-use, 24 h activation token is emailed, and only its SHA-256 hash
-is stored — the plaintext token never reaches the task queue nor the
-database.
+is stored. The worker that sends the email mints the token: the task
+queue carries only the user id, the database only the hash.
 """
 
 from __future__ import annotations
@@ -57,27 +57,21 @@ def consume(user: User) -> None:
 
 
 def queue_activation_email(user: User) -> bool:
-    """Mint a token and queue the pre-composed activation email.
+    """Queue the activation email of *user*, already committed to the database.
 
-    The email is composed here, at request time; the queue only ever holds
-    the ready-to-send message. Returns False (nothing queued) when
-    TASK_BASE_URL is not configured — the link is never built on the
-    request address (MD-4) — or when the task broker raises (revue
-    2026-12-06, second passage, correction 3 : une panne du courtier ne
-    doit pas transformer la page en erreur 500). Les appelants traitent
-    les deux échecs de la même façon : aucun compte créé ou réinitialisé.
+    Returns False, nothing queued, when TASK_BASE_URL is not configured (the
+    link is never built on the request address) or when the task broker
+    fails. Callers then undo the account creation or reset.
     """
-    from app.services.mailer import compose_activation_email
-    from app.tasks.notifications import send_email_task
-    from app.tasks.utils import portal_url
+    from flask import current_app
 
-    token = mint_token(user)
-    url = portal_url("auth.activate", token=token)
-    if url is None:
+    from app.tasks.notifications import send_activation_email_task
+
+    if not (current_app.config.get("TASK_BASE_URL") or "").strip():
+        logger.error("TASK_BASE_URL is not set — activation email for %s not queued", user.email)
         return False
-    subject, body = compose_activation_email(user.email, user.full_name, url)
     try:
-        send_email_task.delay(user.email, subject, body)
+        send_activation_email_task.delay(user.id)
     except Exception:
         logger.exception("Could not queue the activation email for %s — broker failure", user.email)
         return False

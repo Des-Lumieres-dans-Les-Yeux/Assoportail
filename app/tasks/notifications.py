@@ -10,27 +10,43 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task(
-    name="tasks.send_email",
+    name="tasks.send_activation_email",
     bind=True,
     max_retries=2,
     time_limit=60,
     soft_time_limit=50,
 )
-def send_email_task(self, to_email: str, subject: str, body: str) -> dict:
-    """Deliver a pre-composed email (spec 2026-12-05-auth-lot1, MD-1).
+def send_activation_email_task(self, user_id: int) -> dict:
+    """Mint an activation token for *user_id* and email the link.
 
-    The message — links included — is built at request time; the task
-    manipulates no token and never sees credentials.
+    The token is minted here rather than at request time so that the task
+    queue never holds it. A retry mints a new token, superseding the link
+    of the failed attempt.
     """
-    from app.services.mailer import _deliver
+    from app.extensions import db
+    from app.models.user import User
+    from app.services.activation import mint_token
+    from app.services.mailer import _deliver, compose_activation_email
+    from app.tasks.utils import portal_url
 
+    user = db.session.get(User, user_id)
+    if user is None:
+        return {"status": "error", "error": f"User {user_id} introuvable."}
+    token = mint_token(user)
+    url = portal_url("auth.activate", token=token)
+    if url is None:
+        db.session.rollback()
+        return {"status": "error", "error": "TASK_BASE_URL non configurée."}
+    db.session.commit()
+
+    subject, body = compose_activation_email(user.email, user.full_name, url)
     try:
-        _deliver(to_email, subject, body)
+        _deliver(user.email, subject, body)
     except Exception as exc:
-        logger.exception("Failed to send pre-composed email to %s", to_email)
+        logger.exception("Failed to send activation email to user #%d", user_id)
         raise self.retry(exc=exc, countdown=30) from exc
 
-    return {"status": "ok"}
+    return {"status": "ok", "user_id": user_id}
 
 
 @shared_task(
@@ -40,15 +56,32 @@ def send_email_task(self, to_email: str, subject: str, body: str) -> dict:
     time_limit=60,
     soft_time_limit=50,
 )
-def send_password_reset_task(self, user_id: int, reset_url: str) -> dict:
-    """Send password reset email with the signed reset link."""
+def send_password_reset_task(self, user_id: int) -> dict:
+    """Mint a single-use password reset link for *user_id* and email it.
+
+    Like the activation link, the token is minted here and never travels
+    through the task queue. Recording its hash invalidates every earlier
+    reset link and any pending activation link.
+    """
+    import hashlib
+
+    from app.blueprints.auth.routes import _generate_reset_token
     from app.extensions import db
     from app.models.user import User
+    from app.services.activation import consume
     from app.services.mailer import send_password_reset_email
+    from app.tasks.utils import portal_url
 
     user = db.session.get(User, user_id)
-    if user is None:
-        return {"status": "error", "error": f"User {user_id} introuvable."}
+    if user is None or not user.is_active:
+        return {"status": "error", "error": f"User {user_id} introuvable ou inactif."}
+    token = _generate_reset_token(user.id)
+    reset_url = portal_url("auth.reset_password", token=token)
+    if reset_url is None:
+        return {"status": "error", "error": "TASK_BASE_URL non configurée."}
+    user.reset_token_hash = hashlib.sha256(token.encode()).hexdigest()
+    consume(user)
+    db.session.commit()
 
     try:
         send_password_reset_email(user.email, user.full_name, reset_url)

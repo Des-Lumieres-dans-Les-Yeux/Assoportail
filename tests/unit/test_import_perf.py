@@ -13,7 +13,7 @@ from flask.testing import FlaskClient
 from app.extensions import db as _db
 from app.models.member import Membership, MembershipSource
 from app.models.user import User
-from tests.conftest import UserInfo
+from tests.conftest import UserInfo, run_as_worker
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -63,17 +63,14 @@ def test_dashboard_renders_member_detail_link(
 # ---------------------------------------------------------------------------
 
 
-def _patch_email_task(monkeypatch) -> list[tuple[str, str, str]]:
-    """Capture les e-mails pré-rédigés remis à la file (spec 2026-12-05 MD-1)."""
+def _patch_email_task(app: Flask, monkeypatch) -> list[tuple[str, str, str]]:
+    """E-mails d'activation envoyés par la tâche, exécutée comme par le worker."""
     import app.tasks.notifications as notifications
 
     calls: list[tuple[str, str, str]] = []
-
-    def fake_delay(to_email: str, subject: str, body: str):
-        calls.append((to_email, subject, body))
-        return None
-
-    monkeypatch.setattr(notifications.send_email_task, "delay", fake_delay)
+    run_as_worker(
+        app, monkeypatch, notifications.send_activation_email_task, lambda *m: calls.append(m)
+    )
     return calls
 
 
@@ -81,7 +78,7 @@ def test_import_creates_new_ignores_existing(
     app: Flask, bureau_client: FlaskClient, member_user: UserInfo, monkeypatch
 ) -> None:
     """2 new + 1 existing row → 2 users created, 1 ignored flash, 2 queued emails."""
-    calls = _patch_email_task(monkeypatch)
+    calls = _patch_email_task(app, monkeypatch)
     csv_bytes = _csv_bytes(
         [
             ("Jean", "Lefevre", "jean@test.com", "member"),
@@ -107,7 +104,7 @@ def test_reimport_same_csv_creates_none(
     app: Flask, bureau_client: FlaskClient, member_user: UserInfo, monkeypatch
 ) -> None:
     """Second import of the same CSV → 0 new users, N+M ignored, no queued emails."""
-    calls = _patch_email_task(monkeypatch)
+    calls = _patch_email_task(app, monkeypatch)
     csv_bytes = _csv_bytes(
         [
             ("Jean", "Lefevre", "jean@test.com", "member"),
@@ -150,7 +147,7 @@ def test_import_activation_tokens_match_members(
     import hashlib
     import re
 
-    calls = _patch_email_task(monkeypatch)
+    calls = _patch_email_task(app, monkeypatch)
     csv_bytes = _csv_bytes(
         [
             ("Jean", "Lefevre", "jean@test.com", "member"),
@@ -211,7 +208,7 @@ def test_import_duplicate_email_within_csv(
     Regression: the pre-DB single email pre-load no longer sees rows created
     earlier in the same import — duplicates must be tracked within the batch.
     """
-    calls = _patch_email_task(monkeypatch)
+    calls = _patch_email_task(app, monkeypatch)
     csv_bytes = _csv_bytes(
         [
             ("Jean", "Lefevre", "jean@test.com", "member"),
@@ -235,17 +232,17 @@ def test_import_duplicate_email_within_csv(
 def test_shared_tasks_resolve_real_app_in_worker_threads() -> None:
     """spec §4 — gthread : les requêtes tournent hors du thread principal.
     Un @shared_task doit résoudre l'app réelle (broker Redis), pas le
-    placeholder Celery par défaut (amqp://localhost:5672) : sinon l'email
-    pré-rédigé part sur le broker AMQP et l'import échoue (500)."""
+    placeholder Celery par défaut (amqp://localhost:5672) : sinon l'e-mail
+    d'activation part sur le broker AMQP et l'import échoue (500)."""
     import threading
 
     from app.tasks import celery as app_celery
-    from app.tasks.notifications import send_email_task
+    from app.tasks.notifications import send_activation_email_task
 
     box: dict = {}
 
     def probe() -> None:
-        bound = send_email_task._get_current_object()
+        bound = send_activation_email_task._get_current_object()
         box["main"] = bound.app.main
         box["broker"] = bound.app.conf.broker_url
 

@@ -275,10 +275,10 @@ def compose_activation_email(
     full_name: str,
     activate_url: str,
 ) -> tuple[str, str]:
-    """Compose the account-activation email (subject, body) — spec MD-1.
+    """Compose the account-activation email (subject, body).
 
-    The plaintext activation token appears only inside the link; the email is
-    composed at request time and handed to the queue ready to deliver.
+    The plaintext activation token appears only inside the link; the worker
+    that mints the token composes and delivers the email.
 
     Args:
         to_email:     Recipient email address.

@@ -21,7 +21,7 @@ Design choices:
 import dataclasses
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import bcrypt
 import pytest
@@ -244,3 +244,30 @@ def bureau_client(app: Flask, bureau_user: UserInfo) -> FlaskClient:
         sess["_user_id"] = str(bureau_user.id)
         sess["_fresh"] = True
     return c
+
+
+# ---------------------------------------------------------------------------
+# Celery tasks run as the worker would
+# ---------------------------------------------------------------------------
+
+
+def run_as_worker(
+    app: Flask, monkeypatch: pytest.MonkeyPatch, task, record: Callable[[str, str, str], None]
+) -> None:
+    """Make ``task.delay`` run the task at once, the way the worker runs it.
+
+    The task gets its own app context, hence its own database session and
+    transaction, like a worker process, and the request context the worker
+    pushes on TASK_BASE_URL. Each email it delivers is handed to *record* as
+    (to, subject, body) instead of SMTP.
+    """
+    import app.services.mailer as mailer
+
+    def delay(*args):
+        with monkeypatch.context() as m:
+            m.setattr(mailer, "_deliver", record)
+            with app.app_context():
+                with app.test_request_context(base_url=app.config["TASK_BASE_URL"] or None):
+                    return task.run(*args)
+
+    monkeypatch.setattr(task, "delay", delay)

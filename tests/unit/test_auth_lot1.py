@@ -26,9 +26,10 @@ from flask.testing import FlaskClient
 
 from app.extensions import db as _db
 from app.models.user import User, UserRole
-from tests.conftest import UserInfo
+from tests.conftest import UserInfo, run_as_worker
 
 ACTIVATE_URL_RE = re.compile(r"/auth/activate/([A-Za-z0-9_\-]+)")
+RESET_URL_RE = re.compile(r"\S*/auth/reset-password/[A-Za-z0-9_.\-]+")
 
 
 # ---------------------------------------------------------------------------
@@ -37,17 +38,30 @@ ACTIVATE_URL_RE = re.compile(r"/auth/activate/([A-Za-z0-9_\-]+)")
 
 
 @pytest.fixture
-def captured_emails(monkeypatch) -> list[tuple[str, str, str]]:
-    """Capture les messages (to, subject, body) remis à la file d'envoi."""
+def captured_emails(app: Flask, monkeypatch) -> list[tuple[str, str, str]]:
+    """E-mails d'activation (to, subject, body), la tâche exécutée comme par le worker."""
     import app.tasks.notifications as notifications
 
     calls: list[tuple[str, str, str]] = []
-
-    def fake_delay(to_email: str, subject: str, body: str) -> None:
-        calls.append((to_email, subject, body))
-
-    monkeypatch.setattr(notifications.send_email_task, "delay", fake_delay)
+    run_as_worker(
+        app, monkeypatch, notifications.send_activation_email_task, lambda *m: calls.append(m)
+    )
     return calls
+
+
+def _capture_reset_urls(app: Flask, monkeypatch) -> list[str]:
+    """Liens de réinitialisation envoyés par la tâche, exécutée comme par le worker."""
+    import app.tasks.notifications as notifications
+
+    urls: list[str] = []
+
+    def record(to_email: str, subject: str, body: str) -> None:
+        match = RESET_URL_RE.search(body)
+        assert match is not None, "aucun lien de réinitialisation dans l'e-mail"
+        urls.append(match.group(0))
+
+    run_as_worker(app, monkeypatch, notifications.send_password_reset_task, record)
+    return urls
 
 
 def _user_snapshot(app: Flask, email: str) -> dict:
@@ -655,20 +669,43 @@ class TestSessionInvalidation:
 # ---------------------------------------------------------------------------
 
 
+class TestTaskQueueCarriesNoToken:
+    """Aucun lien d'activation ou de réinitialisation ne transite par la file Celery."""
+
+    def test_queued_task_arguments_carry_no_link(
+        self, app: Flask, bureau_client: FlaskClient, member_user: UserInfo, monkeypatch
+    ) -> None:
+        from celery.app.task import Task
+
+        queued: list[tuple[str, object, object]] = []
+
+        def record_apply_async(self, args=None, kwargs=None, **options):
+            queued.append((self.name, args, kwargs))
+
+        monkeypatch.setattr(Task, "apply_async", record_apply_async)
+        bureau_client.post(
+            "/auth/register",
+            data={
+                "first_name": "File",
+                "last_name": "Sansjeton",
+                "email": "file-sans-jeton@test.com",
+                "role": "member",
+            },
+        )
+        app.test_client().post("/auth/forgot-password", data={"email": member_user.email})
+
+        assert len(queued) == 2
+        for name, args, kwargs in queued:
+            assert "/auth/" not in repr((args, kwargs)), f"{name} transporte un lien : {args!r}"
+
+
 class TestConfiguredBaseURL:
     """Les liens des e-mails utilisent TASK_BASE_URL, jamais le Host de la requête."""
 
     def test_reset_link_ignores_forged_host(
         self, app: Flask, member_user: UserInfo, monkeypatch, client: FlaskClient
     ) -> None:
-        import app.tasks.notifications as notifications
-
-        captured: list[str] = []
-        monkeypatch.setattr(
-            notifications.send_password_reset_task,
-            "delay",
-            lambda uid, url: captured.append(url),
-        )
+        captured = _capture_reset_urls(app, monkeypatch)
         client.post(
             "/auth/forgot-password",
             data={"email": member_user.email},
@@ -714,14 +751,8 @@ class TestConfiguredBaseURL:
         caplog,
     ) -> None:
         """TASK_BASE_URL absente : aucun lien construit, échec journalisé."""
-        import app.tasks.notifications as notifications
 
-        reset_urls: list[str] = []
-        monkeypatch.setattr(
-            notifications.send_password_reset_task,
-            "delay",
-            lambda uid, url: reset_urls.append(url),
-        )
+        reset_urls = _capture_reset_urls(app, monkeypatch)
         monkeypatch.setitem(app.config, "TASK_BASE_URL", "")
 
         client = app.test_client()
@@ -1040,14 +1071,7 @@ class TestRememberCookieDiesOnPasswordChange:
     def test_reset_by_link_kills_the_cookie(
         self, app: Flask, member_user: UserInfo, monkeypatch
     ) -> None:
-        import app.tasks.notifications as notifications
-
-        reset_urls: list[str] = []
-        monkeypatch.setattr(
-            notifications.send_password_reset_task,
-            "delay",
-            lambda uid, url: reset_urls.append(url),
-        )
+        reset_urls = _capture_reset_urls(app, monkeypatch)
 
         c1 = app.test_client()
         resp = _login_remember(c1, member_user.email, "motdepasse123")
@@ -1302,8 +1326,6 @@ class TestResetLinkCannotClearIpBlock:
     ) -> None:
         import redis as _redis
 
-        import app.tasks.notifications as notifications
-
         ip_x = "203.0.113.61"
         ip_y = "203.0.113.62"
         unknown = "inconnu-blocage-resume@test.com"
@@ -1314,12 +1336,7 @@ class TestResetLinkCannotClearIpBlock:
         for _ in range(20):
             _login(setup, unknown, "mauvais", ip=ip_x)
 
-        reset_urls: list[str] = []
-        monkeypatch.setattr(
-            notifications.send_password_reset_task,
-            "delay",
-            lambda uid, url: reset_urls.append(url),
-        )
+        reset_urls = _capture_reset_urls(app, monkeypatch)
 
         # Lien de réinitialisation demandé, puis ouvert depuis la MÊME adresse.
         c = app.test_client()
@@ -1439,7 +1456,7 @@ class TestBrokerOutage:
         def broker_down(*args, **kwargs):
             raise ConnectionError("courtier indisponible")
 
-        monkeypatch.setattr(notifications.send_email_task, "delay", broker_down)
+        monkeypatch.setattr(notifications.send_activation_email_task, "delay", broker_down)
 
     def test_register_with_broker_down_creates_no_account(
         self, app: Flask, bureau_client: FlaskClient, monkeypatch
@@ -1548,14 +1565,7 @@ class TestResetLinkAtomic:
     def test_concurrent_reset_submissions_only_one_succeeds(
         self, app: Flask, member_user: UserInfo, monkeypatch
     ) -> None:
-        import app.tasks.notifications as notifications
-
-        reset_urls: list[str] = []
-        monkeypatch.setattr(
-            notifications.send_password_reset_task,
-            "delay",
-            lambda uid, url: reset_urls.append(url),
-        )
+        reset_urls = _capture_reset_urls(app, monkeypatch)
         anon = app.test_client()
         # Isolation : 127.0.0.1 est l'adresse commune des clients de test par
         # défaut — des runs répétés dans la fenêtre de 15 minutes pourraient y
@@ -1616,14 +1626,7 @@ class TestResetTokenRandomness:
     def test_two_consecutive_requests_give_different_links(
         self, app: Flask, member_user: UserInfo, monkeypatch
     ) -> None:
-        import app.tasks.notifications as notifications
-
-        reset_urls: list[str] = []
-        monkeypatch.setattr(
-            notifications.send_password_reset_task,
-            "delay",
-            lambda uid, url: reset_urls.append(url),
-        )
+        reset_urls = _capture_reset_urls(app, monkeypatch)
         # Horodatage figé : avant la correction, deux demandes dans la même
         # seconde produisaient le MÊME jeton (signature de l'identifiant seul,
         # horodatage à la seconde). Figer l'heure rend le rouge déterministe.
@@ -1676,8 +1679,6 @@ class TestResetBlockedAddressPage:
     def test_reset_link_from_blocked_ip_shows_neutral_page_without_form(
         self, app: Flask, member_user: UserInfo, monkeypatch
     ) -> None:
-        import app.tasks.notifications as notifications
-
         ip_x = "203.0.113.63"
         unknown = "inconnu-page-bloquee@test.com"
         _purge_lockout(app, ip_x, unknown, member_user.email)
@@ -1687,12 +1688,7 @@ class TestResetBlockedAddressPage:
         for _ in range(20):
             _login(setup, unknown, "mauvais", ip=ip_x)
 
-        reset_urls: list[str] = []
-        monkeypatch.setattr(
-            notifications.send_password_reset_task,
-            "delay",
-            lambda uid, url: reset_urls.append(url),
-        )
+        reset_urls = _capture_reset_urls(app, monkeypatch)
         c = app.test_client()
         c.post("/auth/forgot-password", data={"email": member_user.email})
         assert len(reset_urls) == 1
@@ -1845,14 +1841,8 @@ class TestPendingTwoFADoesNotSurvivePasswordChange:
     @staticmethod
     def _change_by_link(app: Flask, email: str, monkeypatch):
         """Voie 2 : le mot de passe est changé par un lien de réinitialisation."""
-        import app.tasks.notifications as notifications
 
-        reset_urls: list[str] = []
-        monkeypatch.setattr(
-            notifications.send_password_reset_task,
-            "delay",
-            lambda uid, url: reset_urls.append(url),
-        )
+        reset_urls = _capture_reset_urls(app, monkeypatch)
         anon = app.test_client()
         anon.post("/auth/forgot-password", data={"email": email})
         assert len(reset_urls) == 1

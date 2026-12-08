@@ -449,9 +449,6 @@ def import_csv():
     # inutilisable (mot de passe aléatoire inconnu, aucun lien) — on annule
     # sa création.
     failed = [user for user in pending if not queue_activation_email(user)]
-    if pending:
-        # Persist the activation-token hashes minted by queue_activation_email.
-        db.session.commit()
     if failed:
         for user in failed:
             db.session.delete(user)
@@ -614,13 +611,15 @@ def create():
             import secrets
 
             user.set_password(secrets.token_urlsafe(32))
+            db.session.add(user)
+            db.session.commit()
             from app.services.activation import queue_activation_email
 
             if not queue_activation_email(user):
-                # Revue 2026-12-06, point 1 : aucun e-mail d'activation
-                # possible — le compte serait inutilisable. On ne le crée pas.
-                # (Correction 3 du second passage : False couvre aussi la
-                # panne du courtier de tâches.)
+                # Without an activation email the account would be unusable:
+                # it is removed.
+                db.session.delete(user)
+                db.session.commit()
                 flash(
                     "Impossible d'envoyer l'e-mail d'activation (adresse du portail "
                     "non configurée ou file de tâches indisponible) : le membre "
@@ -628,8 +627,6 @@ def create():
                     "danger",
                 )
             else:
-                db.session.add(user)
-                db.session.commit()
                 flash(
                     f"Membre {user.full_name} créé. Un email avec un lien "
                     "d'activation a été envoyé.",
