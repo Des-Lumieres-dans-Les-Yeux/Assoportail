@@ -168,12 +168,13 @@ def cmd_backup(args):
         else:
             print("      WARNING: .env not found in project root")
 
-        # Manifest
+        # Manifest — format conservé : UTC naïf + « Z » (identique à utcnow()).
+        created_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat() + "Z"
         (tmp / "manifest.json").write_text(
             json.dumps(
                 {
                     "version": 1,
-                    "created_at": datetime.datetime.utcnow().isoformat() + "Z",
+                    "created_at": created_at,
                     "postgres_db": pg_db,
                     "postgres_user": pg_user,
                 },

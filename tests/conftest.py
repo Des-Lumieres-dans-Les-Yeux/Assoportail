@@ -21,6 +21,7 @@ Design choices:
 import dataclasses
 import os
 import sys
+from collections.abc import Iterator
 
 import bcrypt
 import pytest
@@ -103,7 +104,7 @@ class UserInfo:
 
 
 @pytest.fixture(scope="session")
-def app() -> Flask:
+def app() -> Iterator[Flask]:
     """Create the test application and the DB schema (once per session)."""
     flask_app = create_app("test")
     with flask_app.app_context():
@@ -114,7 +115,7 @@ def app() -> Flask:
 
 
 @pytest.fixture(scope="function", autouse=True)
-def clean_db(app: Flask) -> None:
+def clean_db(app: Flask) -> Iterator[None]:
     """Truncate all tables after every test using a short-lived context."""
     yield
     with app.app_context():
