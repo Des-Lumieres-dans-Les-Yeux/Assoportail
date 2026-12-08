@@ -1133,22 +1133,22 @@ def _ensure_center_feedback_token(center: Center) -> str:
     Never regenerates an existing token: that would invalidate posters already
     printed and stuck on the machine.
     """
-    if not center.feedback_token:
-        center.feedback_token = secrets.token_urlsafe(32)
+    token = center.feedback_token
+    if not token:
+        token = secrets.token_urlsafe(32)
+        center.feedback_token = token
         db.session.commit()
-    # token_urlsafe(32) n'est jamais vide.
-    assert center.feedback_token is not None
-    return center.feedback_token
+    return token
 
 
 def _ensure_center_breakdown_token(center: Center) -> str:
     """Return the center's permanent breakdown token, generating it once if absent."""
-    if not center.breakdown_token:
-        center.breakdown_token = secrets.token_urlsafe(32)
+    token = center.breakdown_token
+    if not token:
+        token = secrets.token_urlsafe(32)
+        center.breakdown_token = token
         db.session.commit()
-    # token_urlsafe(32) n'est jamais vide.
-    assert center.breakdown_token is not None
-    return center.breakdown_token
+    return token
 
 
 def _render_affiche_html(center: Center) -> str:
@@ -1295,10 +1295,10 @@ _CAPTCHA_TTL = 30 * 60  # seconds
 def _captcha_token(a: int, b: int, ts: int) -> str:
     """HMAC-sign the captcha challenge including a timestamp to prevent replay attacks."""
     key = current_app.secret_key
+    if not key:
+        raise RuntimeError("SECRET_KEY is not set.")
     if isinstance(key, str):
         key = key.encode()
-    # Config.SECRET_KEY est toujours une str (valeur par défaut dans app/config.py).
-    assert key is not None
     msg = f"{a},{b},{ts}".encode()
     return _hmac.new(key, msg, hashlib.sha256).hexdigest()
 
@@ -1607,8 +1607,8 @@ def sign_document(token: str):
         abort(403)
 
     center = db.session.get(Center, req.center_id)
-    # MD-2 : req.center_id est une FK non nullable — le centre existe toujours.
-    assert center is not None
+    if center is None:
+        abort(404)
 
     if request.method == "POST":
         if req.status == SigningStatus.COMPLETED:

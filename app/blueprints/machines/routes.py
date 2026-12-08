@@ -1201,12 +1201,12 @@ def _ensure_public_token(machine: Machine) -> str:
     The token is immutable: it encodes only the machine (never the center), so
     the printed QR sticker stays valid when the machine moves between centers.
     """
-    if not machine.public_token:
-        machine.public_token = secrets.token_urlsafe(32)
+    token = machine.public_token
+    if not token:
+        token = secrets.token_urlsafe(32)
+        machine.public_token = token
         db.session.commit()
-    # token_urlsafe(32) n'est jamais vide.
-    assert machine.public_token is not None
-    return machine.public_token
+    return token
 
 
 def _machine_by_public_token(token: str) -> Machine:

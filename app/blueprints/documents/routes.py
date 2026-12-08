@@ -221,7 +221,7 @@ def _process_media_upload(
     file,
     entity_id: int | None,
     description: str | None,
-) -> tuple[bool, str | None]:
+) -> str | None:
     """Valide et enregistre un fichier média (photo ou vidéo) uploadé par un membre.
 
     Effectue toutes les validations (nom, extension, MIME, type photo/vidéo, taille),
@@ -235,29 +235,29 @@ def _process_media_upload(
         description: Description libre du document, ou ``None``.
 
     Returns:
-        ``(True, None)`` si le document a été ajouté, ``(False, message)`` sinon.
+        ``None`` si le document a été ajouté, le message d'erreur sinon.
     """
     raw_name = file.filename
     safe_name = secure_filename(raw_name)
     if not safe_name:
-        return False, f"« {raw_name} » : nom invalide."
+        return f"« {raw_name} » : nom invalide."
 
     ext = os.path.splitext(safe_name)[1].lower()
     if ext not in _ALLOWED_EXTENSIONS:
-        return False, f"« {raw_name} » : extension non autorisée."
+        return f"« {raw_name} » : extension non autorisée."
 
     data = file.read()
     detected_mime = _detect_mime(data)
     if detected_mime != _ALLOWED_EXTENSIONS[ext]:
-        return False, f"« {raw_name} » : contenu invalide (vérification MIME)."
+        return f"« {raw_name} » : contenu invalide (vérification MIME)."
 
     if detected_mime not in (_PHOTO_MIMES | _VIDEO_MIMES):
-        return False, f"« {raw_name} » : seuls les photos et vidéos sont autorisés."
+        return f"« {raw_name} » : seuls les photos et vidéos sont autorisés."
 
     size_limit = _get_size_limit(detected_mime)
     if len(data) > size_limit:
         limit_mb = size_limit // (1024 * 1024)
-        return False, f"« {raw_name} » : dépasse la limite de {limit_mb} Mo."
+        return f"« {raw_name} » : dépasse la limite de {limit_mb} Mo."
 
     doc_type = (
         DocumentType.VIDEO.value if detected_mime in _VIDEO_MIMES else DocumentType.PHOTO.value
@@ -306,7 +306,7 @@ def _process_media_upload(
         with open(os.path.join(subdir, stored_name), "wb") as fh:
             fh.write(data)
 
-    return True, None
+    return None
 
 
 @bp.route("/upload-media", methods=["POST"])
@@ -338,12 +338,10 @@ def upload_media():
     for file in files:
         if not file.filename:
             continue
-        ok, err = _process_media_upload(file, entity_id, description)
-        if ok:
+        err = _process_media_upload(file, entity_id, description)
+        if err is None:
             added += 1
         else:
-            # _process_media_upload renvoie toujours un message quand ok=False.
-            assert err is not None
             upload_errors.append(err)
 
     db.session.commit()
@@ -391,12 +389,10 @@ def upload_gallery_media():
     for file in files:
         if not file.filename:
             continue
-        ok, err = _process_media_upload(file, entity_id, description)
-        if ok:
+        err = _process_media_upload(file, entity_id, description)
+        if err is None:
             added += 1
         else:
-            # _process_media_upload renvoie toujours un message quand ok=False.
-            assert err is not None
             upload_errors.append(err)
 
     db.session.commit()

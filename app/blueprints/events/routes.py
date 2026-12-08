@@ -1085,8 +1085,8 @@ def set_availability(event_id: int, slot_id: int):
             slot_id,
             options=[selectinload(EventSlot.availabilities).selectinload(SlotAvailability.user)],
         )
-        # MD-12 : slot déjà récupéré et gardé non-None plus haut, même session.
-        assert slot is not None
+        if slot is None:
+            abort(404)
 
     my_avail = slot.availability_for(current_user.id)
 
@@ -1479,9 +1479,8 @@ def _load_event_for_volunteer(event_id: int) -> Event:
             selectinload(Event.documents),
         ],
     )
-    # MD-9 : le portail bénévole n'atteint ses routes qu'avec un token valide
-    # rattaché à l'événement ; AttributeError→AssertionError, même domaine (500).
-    assert event is not None
+    if event is None:
+        abort(404)
     return event
 
 
@@ -1655,9 +1654,8 @@ def volunteer_upload_media(personal_token: str):
         abort(403)
 
     event = db.session.get(Event, volunteer.event_id)
-    # MD-12 : l'événement est celui du token bénévole (validé juste au-dessus) ;
-    # AttributeError→AssertionError → 500, même domaine d'échec.
-    assert event is not None
+    if event is None:
+        abort(404)
     back = url_for("events.volunteer_portal", personal_token=personal_token)
 
     max_video = current_app.config["MAX_UPLOAD_VOLUNTEER_VIDEO"]

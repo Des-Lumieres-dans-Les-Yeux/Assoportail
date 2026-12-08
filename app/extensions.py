@@ -36,10 +36,10 @@ def _remember_hmac(body: str) -> str:
     from flask import current_app
 
     key = current_app.secret_key
+    if not key:
+        raise RuntimeError("SECRET_KEY is not set.")
     if isinstance(key, str):
         key = key.encode()
-    # Config.SECRET_KEY est toujours une str (valeur par défaut dans app/config.py).
-    assert key is not None
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 

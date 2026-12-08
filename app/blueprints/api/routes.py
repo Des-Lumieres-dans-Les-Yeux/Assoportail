@@ -273,10 +273,10 @@ def create_event():
 
     db.session.commit()
 
-    event = _load_event_full(event.id)
-    # MD-12 : événement fraîchement créé et committé — re-fetch même session.
-    assert event is not None
-    return jsonify(_event_to_out(event).model_dump(mode="json")), 201
+    created = _load_event_full(event.id)
+    if created is None:
+        return _json_error("Événement introuvable.", 404, "not_found")
+    return jsonify(_event_to_out(created).model_dump(mode="json")), 201
 
 
 # ---------------------------------------------------------------------------
@@ -769,10 +769,9 @@ def update_event(event_id: int):
         event.end_date = _to_utc(fields["end_date"]) if fields["end_date"] else None
 
     db.session.commit()
-    # MD-12 : l'événement a été gardé non-None au début de la route (404),
-    # même session (identity map).
     refreshed = _load_event_full(event_id)
-    assert refreshed is not None
+    if refreshed is None:
+        return _json_error("Événement introuvable.", 404, "not_found")
     return jsonify(_event_to_out(refreshed).model_dump(mode="json")), 200
 
 

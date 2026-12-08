@@ -86,10 +86,6 @@ def publish_social_post(self, post_id: int) -> dict:
             db.session.commit()
 
         # 3. Determine final status
-        post = db.session.get(SocialPost, post_id)
-        # MD-12 : re-fetch du post déjà garanti non-None ligne 41 (même session) ;
-        # AttributeError→AssertionError restent dans le même except Exception.
-        assert post is not None
         statuses = set(results.values())
         if statuses == {"success"}:
             post.status = SocialPostStatus.PUBLISHED.value
@@ -329,6 +325,19 @@ def _dispatch_publish(post_id: int, platform: str) -> dict:
     raise ValueError(f"Unsupported platform: {platform}")
 
 
+def _post_with_images(post_id: int):
+    """Load a post and its images; a post deleted since scheduling is an error."""
+    from sqlalchemy.orm import selectinload
+
+    from app.extensions import db
+    from app.models.social import SocialPost
+
+    post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
+    if post is None:
+        raise LookupError(f"Publication {post_id} introuvable.")
+    return post
+
+
 def _get_account_creds(platform: str) -> dict:
     """Load and decrypt credentials for a platform."""
     from app.extensions import db
@@ -358,19 +367,15 @@ def _publish_wordpress(post_id: int) -> dict:
     and appends a gallery of all images at the end of the post content.
     """
     import httpx
-    from sqlalchemy.orm import selectinload
 
     from app.extensions import db
-    from app.models.social import SocialPost, SocialPostProcessedImage
+    from app.models.social import SocialPostProcessedImage
 
     creds = _get_account_creds("wordpress")
     site_url = creds["site_url"].rstrip("/")
     auth = (creds["username"], creds["app_password"])
 
-    post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
-    # MD-12 : le caller ne planifie cette tâche que pour un post existant ;
-    # AttributeError→AssertionError, même domaine d'échec (sauf par la Celery).
-    assert post is not None
+    post = _post_with_images(post_id)
 
     # Upload ALL images to WordPress Media Library
     featured_media_id = None
@@ -455,18 +460,14 @@ def _publish_wordpress(post_id: int) -> dict:
 def _publish_facebook(post_id: int) -> dict:
     """Publish to Facebook Page via Graph API."""
     import httpx
-    from sqlalchemy.orm import selectinload
 
     from app.extensions import db
-    from app.models.social import SocialPost
 
     creds = _get_account_creds("facebook")
     page_id = creds["page_id"]
     token = creds["page_access_token"]
 
-    post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
-    # MD-12 : même invariant que _publish_to_wordpress (post garanti par le caller).
-    assert post is not None
+    post = _post_with_images(post_id)
     text = post.body_text or post.title
 
     # Upload images as unpublished photos
@@ -538,10 +539,9 @@ def _publish_facebook(post_id: int) -> dict:
 def _publish_instagram(post_id: int) -> dict:
     """Publish to Instagram via Graph API (requires public image URLs)."""
     import httpx
-    from sqlalchemy.orm import selectinload
 
     from app.extensions import db
-    from app.models.social import SocialPost, SocialPostProcessedImage
+    from app.models.social import SocialPostProcessedImage
 
     creds = _get_account_creds("instagram")
     token = creds["page_access_token"]
@@ -550,9 +550,7 @@ def _publish_instagram(post_id: int) -> dict:
     if not ig_user_id:
         raise RuntimeError("Instagram non configuré. Reconnectez Facebook via /social/accounts.")
 
-    post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
-    # MD-12 : même invariant que _publish_to_wordpress (post garanti par le caller).
-    assert post is not None
+    post = _post_with_images(post_id)
     caption = post.body_text or post.title
 
     # For Instagram, we need publicly accessible image URLs.
@@ -695,19 +693,16 @@ def _publish_linkedin(post_id: int) -> dict:
     """Publish to LinkedIn Organization page via Marketing API."""
     import httpx
     from flask import current_app
-    from sqlalchemy.orm import selectinload
 
     from app.extensions import db
-    from app.models.social import SocialPost, SocialPostProcessedImage
+    from app.models.social import SocialPostProcessedImage
 
     creds = _get_account_creds("linkedin")
     token = creds["access_token"]
     org_id = creds.get("organization_id", "")
     api_version = current_app.config["LINKEDIN_API_VERSION"]
 
-    post = db.session.get(SocialPost, post_id, options=[selectinload(SocialPost.images)])
-    # MD-12 : même invariant que _publish_to_wordpress (post garanti par le caller).
-    assert post is not None
+    post = _post_with_images(post_id)
     text = post.body_text or post.title
 
     # Upload images to LinkedIn
