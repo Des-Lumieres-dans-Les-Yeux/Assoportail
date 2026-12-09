@@ -184,6 +184,22 @@ class HelloAssoMembershipForm(FlaskForm):
             raise ValidationError("La date d'expiration doit être postérieure à la date de début.")
 
 
+class HelloAssoSettingsForm(FlaskForm):
+    """Form for the HelloAsso business settings (bureau only, spec P2b-2 R3).
+
+    Aucun champ credential — décision 2-a : le client ID / secret restent dans
+    le ``.env`` du serveur, jamais saisis ni affichés dans le portail.
+    """
+
+    sync_enabled = BooleanField("Activer la synchronisation automatique")
+    supporter_patterns = TextAreaField("Motifs « soutien » (un par ligne)")
+    start_date = DateField(
+        "Première date à importer",
+        validators=[Optional()],
+        format="%Y-%m-%d",
+    )
+
+
 class DeleteMemberForm(FlaskForm):
     """CSRF-only confirmation form for member deletion."""
 

@@ -1,6 +1,6 @@
 """Members blueprint routes — member management and member profile."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import cast
 
 from flask import Response, abort, flash, redirect, render_template, request, url_for
@@ -14,6 +14,7 @@ from app.blueprints.members.forms import (
     CashMembershipForm,
     DeleteMemberForm,
     HelloAssoMembershipForm,
+    HelloAssoSettingsForm,
     MemberCreateForm,
     MemberEditForm,
     ProfileEditForm,
@@ -21,6 +22,7 @@ from app.blueprints.members.forms import (
 from app.decorators import bureau_required
 from app.extensions import db
 from app.models.api_token import ApiToken
+from app.models.helloasso import HelloAssoSettings, HelloAssoSupporter, HelloAssoSyncState
 from app.models.member import Membership, MembershipSource
 from app.models.task import Task, TaskStatus
 from app.models.user import (
@@ -832,6 +834,77 @@ def add_helloasso_membership(user_id: int):
                 flash(error, "danger")
 
     return redirect(url_for("members.detail", user_id=user_id))
+
+
+# ---------------------------------------------------------------------------
+# HelloAsso supporters & portal settings — bureau only (spec P2b-2)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/soutiens")
+@bureau_required
+def list_soutiens():
+    """List HelloAsso supporters imported without a portal account."""
+    supporters = db.session.scalars(
+        db.select(HelloAssoSupporter).order_by(HelloAssoSupporter.order_date.desc())
+    ).all()
+    sync_state = db.session.get(HelloAssoSyncState, 1)
+    return render_template(
+        "members/soutiens.html",
+        supporters=supporters,
+        last_order_date=sync_state.last_order_date if sync_state is not None else None,
+        today=date.today(),
+    )
+
+
+@bp.route("/helloasso/parametres", methods=["GET", "POST"])
+@bureau_required
+def helloasso_settings():
+    """Edit the HelloAsso business settings (bureau only — décision 2-a).
+
+    Les credentials (client ID / secret) restent dans le ``.env`` du serveur :
+    aucun champ credential ici (spec 2026-12-09-helloasso-p2b-soutiens §2 R3).
+    """
+    import json
+
+    settings = HelloAssoSettings.get()
+    sync_state = db.session.get(HelloAssoSyncState, 1)
+    watermark = sync_state.last_order_date if sync_state is not None else None
+
+    form = HelloAssoSettingsForm()
+    if form.validate_on_submit():
+        patterns = [
+            line.strip()
+            for line in (form.supporter_patterns.data or "").splitlines()
+            if line.strip()
+        ]
+        settings.supporter_patterns = json.dumps(patterns, ensure_ascii=False)
+        settings.sync_enabled = bool(form.sync_enabled.data)
+        settings.start_date = form.start_date.data
+        settings.updated_at = datetime.now(UTC)
+        db.session.commit()
+        flash("Réglages HelloAsso enregistrés.", "success")
+        return redirect(url_for("members.helloasso_settings"))
+
+    if request.method == "POST":
+        # POST invalide : erreurs en flash, rien n'est enregistré (pattern PRG).
+        for field_errors in form.errors.values():
+            for error in field_errors:
+                flash(error, "danger")
+        return redirect(url_for("members.helloasso_settings"))
+
+    # GET : préremplissage depuis les réglages stockés.
+    form.sync_enabled.data = settings.sync_enabled
+    try:
+        stored_patterns = json.loads(settings.supporter_patterns or "[]")
+    except ValueError:
+        stored_patterns = []
+    form.supporter_patterns.data = (
+        "\n".join(stored_patterns) if isinstance(stored_patterns, list) else ""
+    )
+    form.start_date.data = settings.start_date
+
+    return render_template("members/helloasso_settings.html", form=form, watermark=watermark)
 
 
 # ---------------------------------------------------------------------------
