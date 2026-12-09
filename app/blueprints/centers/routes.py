@@ -31,6 +31,7 @@ from app.models.center import (
     CenterContact,
     CenterFeedback,
     CenterStatus,
+    SignatureMethod,
     SigningRequest,
     SigningStatus,
 )
@@ -47,6 +48,10 @@ _CONVENTION_EXTS = {
     ".odt": "application/zip",
 }
 _CONVENTION_MAX_BYTES = 20 * 1024 * 1024  # 20 MB
+
+# Version du texte de consentement électronique (spec 2026-12-09 §3) —
+# conservée sur la demande au moment de la signature (piste d'audit).
+_CONSENT_VERSION = "2026-12-09"
 
 logger = logging.getLogger(__name__)
 
@@ -380,18 +385,28 @@ def _center_with_convention_data(center_id: int) -> Center | None:
     )
 
 
-def _render_convention_html(center: Center) -> str:
-    """Render the official loan-agreement HTML for a center (pre-WeasyPrint)."""
+def _render_convention_html(center: Center, signature: dict | None = None) -> str:
+    """Render the official loan-agreement HTML for a center (pre-WeasyPrint).
+
+    ``signature`` (spec 2026-12-09 §4) : ``{"data_uri", "name", "date_fr"}``
+    pour placer l'image de signature dans l'encadré « Pour le Bénéficiaire »
+    du PDF signé ; ``None`` pour la convention non signée.
+    """
     from app.models.config import AssociationConfig
 
     cfg = AssociationConfig.get()
     machines = [inst.machine for inst in center.active_installations]
     return render_template(
-        "centers/convention.html", center=center, cfg=cfg, machines=machines, today=date.today()
+        "centers/convention.html",
+        center=center,
+        cfg=cfg,
+        machines=machines,
+        today=date.today(),
+        signature=signature,
     )
 
 
-def _render_convention_pdf(center: Center) -> bytes:
+def _render_convention_pdf(center: Center, signature: dict | None = None) -> bytes:
     """Render the official loan-agreement PDF for a center.
 
     Raises if WeasyPrint is unavailable or rendering fails — callers decide
@@ -400,7 +415,7 @@ def _render_convention_pdf(center: Center) -> bytes:
     """
     from weasyprint import HTML as WP
 
-    return WP(string=_render_convention_html(center)).write_pdf()
+    return WP(string=_render_convention_html(center, signature=signature)).write_pdf()
 
 
 @bp.route("/<int:center_id>/convention.pdf")
@@ -454,7 +469,9 @@ def generate_convention(center_id: int):
         original_filename=f"convention_{slug}.pdf",
         stored_filename=stored_name,
         type=DocumentType.CONTRACT.value,
-        category="convention",
+        # Marqueur « générée par l'appli » (spec 2026-12-09 §4) : seule cette
+        # catégorie est re-rendue avec la signature au moment de signer.
+        category="convention_generee",
         mime_type="application/pdf",
         size_bytes=len(pdf),
         uploaded_by_id=current_user.id,
@@ -1598,10 +1615,308 @@ def cancel_signing_request(center_id: int, req_id: int):
     return redirect(url_for("centers.detail", center_id=center_id))
 
 
+def _doc_is_pdf(doc: Document) -> bool:
+    """True si le document est un PDF consultable et signable électroniquement."""
+    if doc.mime_type == "application/pdf":
+        return True
+    return os.path.splitext(doc.original_filename or "")[1].lower() == ".pdf"
+
+
+def _data_uri(png: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+def _document_bytes(doc: Document) -> bytes:
+    """Lit le contenu d'un document depuis Drive (si lié) ou le disque local."""
+    if doc.drive_file_id:
+        from app.services.drive import DriveService
+
+        return DriveService.from_db().download_file(doc.drive_file_id)
+    file_path = os.path.join(current_app.config["UPLOAD_FOLDER"], doc.subdir, doc.stored_filename)
+    real_path = os.path.realpath(file_path)
+    upload_folder = os.path.realpath(current_app.config["UPLOAD_FOLDER"])
+    if not real_path.startswith(upload_folder + os.sep):
+        abort(403)
+    if not os.path.isfile(file_path):
+        abort(404)
+    with open(file_path, "rb") as fh:
+        return fh.read()
+
+
+def _serve_token_document(doc: Document, *, inline: bool) -> Response:
+    """Sert un document autorisé par le token de signature (viewer ou dl)."""
+    from flask import send_file
+
+    disposition = "inline" if inline else "attachment"
+    if doc.drive_file_id:
+        try:
+            data = _document_bytes(doc)
+        except Exception:
+            logger.exception("Drive proxy failed for document %d", doc.id)
+            abort(502)
+        # Content-Type dérivé du nom de fichier serveur, jamais de
+        # doc.mime_type (des lignes héritées peuvent porter la claim client).
+        return Response(
+            data,
+            mimetype=mimetypes.guess_type(doc.stored_filename)[0] or "application/octet-stream",
+            headers={
+                "Content-Disposition": f'{disposition}; filename="{doc.original_filename}"',
+                "Cache-Control": "private, no-store",
+            },
+        )
+
+    file_path = os.path.join(current_app.config["UPLOAD_FOLDER"], doc.subdir, doc.stored_filename)
+    real_path = os.path.realpath(file_path)
+    upload_folder = os.path.realpath(current_app.config["UPLOAD_FOLDER"])
+    if not real_path.startswith(upload_folder + os.sep):
+        abort(403)
+    if not os.path.isfile(file_path):
+        abort(404)
+    response = send_file(file_path, download_name=doc.original_filename, as_attachment=not inline)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _render_sign_page(req: SigningRequest, center: Center, token: str, *, error: str | None = None):
+    """Rend la page de signature (état en attente ou déjà signé), avec erreur."""
+    from app.services.signature import format_fr_date
+
+    if error:
+        flash(error, "danger")
+    doc = req.document
+    is_pdf = doc is not None and _doc_is_pdf(doc)
+    signed_date_fr = None
+    if req.status == SigningStatus.COMPLETED and req.submitted_at is not None:
+        signed_date_fr = format_fr_date(req.submitted_at.date())
+    return render_template(
+        "centers/sign_request.html",
+        req=req,
+        center=center,
+        token=token,
+        is_pdf=is_pdf,
+        # Pas de PDF consultable → signature électronique impossible :
+        # seul le scan reste (spec §7).
+        scan_only=not is_pdf,
+        signed_date_fr=signed_date_fr,
+    )
+
+
+def _store_signed_document(
+    center: Center, stored_name: str, original_filename: str, data: bytes, description: str
+) -> Document:
+    """Crée le Document « convention signée » (Drive optionnel, sinon disque)."""
+    signed_doc = Document(
+        original_filename=original_filename,
+        stored_filename=stored_name,
+        type=DocumentType.CONTRACT.value,
+        category="convention_signee",
+        mime_type="application/pdf",
+        size_bytes=len(data),
+        description=description,
+    )
+    db.session.add(signed_doc)
+    db.session.flush()
+
+    drive_uploaded = False
+    if current_app.config.get("GOOGLE_SHARED_DRIVE_ID"):
+        try:
+            from app.services.drive import DriveService
+
+            file_id, web_link = DriveService.from_db().upload_file(
+                data, original_filename, "application/pdf", DocumentType.CONTRACT.value
+            )
+            signed_doc.drive_file_id = file_id
+            signed_doc.drive_web_link = web_link
+            drive_uploaded = True
+        except Exception as exc:
+            logger.warning("Drive upload failed for signed document: %s", exc)
+
+    if not drive_uploaded:
+        subdir = os.path.join(current_app.config["UPLOAD_FOLDER"], "contracts")
+        os.makedirs(subdir, exist_ok=True)
+        with open(os.path.join(subdir, stored_name), "wb") as fh:
+            fh.write(data)
+    return signed_doc
+
+
+def _complete_signing_with_scan(req: SigningRequest, center: Center, token: str):
+    """§7 — Repli scan : upload du PDF signé (comportement existant inchangé)."""
+    submitter_name = request.form.get("submitter_name", "").strip()
+    notes = request.form.get("notes", "").strip() or None
+    file = request.files["signed_file"]  # présent avec filename (vérifié appelant)
+
+    if not submitter_name:
+        return _render_sign_page(req, center, token, error="Veuillez indiquer votre nom.")
+
+    safe_name = secure_filename(file.filename)
+    if not safe_name:
+        return _render_sign_page(req, center, token, error="Nom de fichier invalide.")
+
+    ext = os.path.splitext(safe_name)[1].lower()
+    if ext != ".pdf":
+        return _render_sign_page(
+            req, center, token, error="Seuls les fichiers PDF sont acceptés pour le document signé."
+        )
+
+    data = file.read()
+    if data[:4] != b"%PDF":
+        return _render_sign_page(
+            req, center, token, error="Contenu du fichier invalide — un PDF valide est requis."
+        )
+
+    if len(data) > _CONVENTION_MAX_BYTES:
+        return _render_sign_page(req, center, token, error="Le fichier dépasse la limite de 20 Mo.")
+
+    slug = (
+        re.sub(r"[^a-z0-9]+", "-", os.path.splitext(safe_name)[0].lower()).strip("-")[:40]
+        or "signe"
+    )
+    stored_name = f"{date.today().isoformat()}_contract_signe_{slug}{ext}"
+    signed_doc = _store_signed_document(
+        center,
+        stored_name,
+        file.filename,
+        data,
+        f"Convention signée — {center.name}",
+    )
+
+    req.signed_document_id = signed_doc.id
+    req.signature_method = SignatureMethod.SCAN.value
+    req.status = SigningStatus.COMPLETED
+    req.submitted_at = datetime.now(UTC)
+    req.submitter_name = submitter_name
+    req.notes = notes
+    db.session.commit()
+
+    portal_url = url_for("centers.detail", center_id=center.id, _external=True)
+    _notify_bureau_signing_completed(center, submitter_name, portal_url)
+    return redirect(url_for("centers.sign_document", token=token))
+
+
+def _complete_signing_electronically(req: SigningRequest, center: Center, token: str):
+    """§2-§5 — Signature électronique : image tracée/importée → PDF signé."""
+    from app.services.signature import (
+        SignatureImageError,
+        SignatureStampError,
+        format_fr_date,
+        normalize_signature_image,
+        parse_signature_data_uri,
+        stamp_last_page,
+    )
+
+    submitter_name = request.form.get("submitter_name", "").strip()
+    notes = request.form.get("notes", "").strip() or None
+
+    if not submitter_name:
+        return _render_sign_page(req, center, token, error="Veuillez indiquer votre nom.")
+    if not request.form.get("consent"):
+        return _render_sign_page(
+            req, center, token, error="Vous devez accepter la convention pour signer."
+        )
+    method = request.form.get("signature_method", "")
+    if method not in (SignatureMethod.DRAWN.value, SignatureMethod.IMPORTED.value):
+        return _render_sign_page(req, center, token, error="Méthode de signature invalide.")
+
+    doc = req.document
+    if doc is None or not _doc_is_pdf(doc):
+        return _render_sign_page(
+            req,
+            center,
+            token,
+            error=(
+                "La signature électronique n'est pas disponible pour ce document — "
+                "utilisez « Autre méthode — envoyer un scan » (PDF)."
+            ),
+        )
+
+    try:
+        sig_png = normalize_signature_image(
+            parse_signature_data_uri(request.form.get("signature_data", ""))
+        )
+    except SignatureImageError as exc:
+        return _render_sign_page(req, center, token, error=str(exc))
+
+    date_fr = format_fr_date(date.today())
+    attribution = f"{submitter_name} — {date_fr} — signature électronique"
+    try:
+        if doc.category == "convention_generee":
+            # §4 re-rendu : le template suit, signature dans l'encadré
+            # « Pour le Bénéficiaire » (fidelité assumée : état du centre
+            # au moment de la signature).
+            full_center = _center_with_convention_data(center.id)
+            # MD-2 : center_id est une FK non nullable — le centre existe.
+            assert full_center is not None
+            signed_pdf = _render_convention_pdf(
+                full_center,
+                signature={
+                    "data_uri": _data_uri(sig_png),
+                    "name": submitter_name,
+                    "date_fr": date_fr,
+                },
+            )
+        else:
+            # §4 tampon : autres PDF → image + attribution en bas de la
+            # dernière page, sans chevaucher le texte.
+            signed_pdf = stamp_last_page(
+                _document_bytes(doc),
+                sig_png,
+                [attribution, f"Demande de signature n° {req.id}"],
+            )
+    except SignatureStampError as exc:
+        return _render_sign_page(req, center, token, error=str(exc))
+    except Exception:
+        logger.exception("Failed to build signed PDF for signing request %s", req.id)
+        return _render_sign_page(req, center, token, error="Échec de la génération du PDF signé.")
+
+    # §5 — image de signature stockée comme Document (disque seul : fichier
+    # auxiliaire, jamais sur Drive).
+    sig_stored = f"{date.today().isoformat()}_signature_{secrets.token_hex(4)}.png"
+    sig_dir = os.path.join(current_app.config["UPLOAD_FOLDER"], "documents")
+    os.makedirs(sig_dir, exist_ok=True)
+    with open(os.path.join(sig_dir, sig_stored), "wb") as fh:
+        fh.write(sig_png)
+    sig_doc = Document(
+        original_filename="signature.png",
+        stored_filename=sig_stored,
+        type=DocumentType.OTHER.value,
+        category="signature_image",
+        mime_type="image/png",
+        size_bytes=len(sig_png),
+        description=f"Image de signature — demande n° {req.id}",
+    )
+    db.session.add(sig_doc)
+    db.session.flush()
+
+    slug = re.sub(r"[^a-z0-9]+", "-", center.name.lower()).strip("-")[:40] or "convention"
+    stored_name = f"{date.today().isoformat()}_contract_signe_{slug}-{secrets.token_hex(4)}.pdf"
+    signed_doc = _store_signed_document(
+        center,
+        stored_name,
+        f"convention_signee_{slug}.pdf",
+        signed_pdf,
+        f"Convention signée (électronique) — {center.name}",
+    )
+
+    req.signature_document_id = sig_doc.id
+    req.signature_method = method
+    req.sign_ip = request.remote_addr
+    req.consent_version = _CONSENT_VERSION
+    req.signed_document_id = signed_doc.id
+    req.status = SigningStatus.COMPLETED
+    req.submitted_at = datetime.now(UTC)
+    req.submitter_name = submitter_name
+    req.notes = notes
+    db.session.commit()
+
+    portal_url = url_for("centers.detail", center_id=center.id, _external=True)
+    _notify_bureau_signing_completed(center, submitter_name, portal_url)
+    return redirect(url_for("centers.sign_document", token=token))
+
+
 @bp.route("/sign/<token>", methods=["GET", "POST"])
 @limiter.limit("10 per hour", key_func=_token_route_key)
 def sign_document(token: str):
-    """Public page: download the document and upload the signed copy."""
+    """Public page: read the document, sign electronically or return a scan."""
     req = db.session.scalars(db.select(SigningRequest).where(SigningRequest.token == token)).first()
     if req is None or req.status == SigningStatus.CANCELLED:
         abort(403)
@@ -1612,93 +1927,14 @@ def sign_document(token: str):
 
     if request.method == "POST":
         if req.status == SigningStatus.COMPLETED:
-            flash("Ce document a déjà été retourné.", "info")
-            return redirect(url_for("centers.sign_thanks"))
-
-        submitter_name = request.form.get("submitter_name", "").strip()
-        notes = request.form.get("notes", "").strip() or None
+            # Double POST : la page token elle-même affiche l'état « déjà signé ».
+            return redirect(url_for("centers.sign_document", token=token))
         file = request.files.get("signed_file")
+        if file is not None and file.filename:
+            return _complete_signing_with_scan(req, center, token)
+        return _complete_signing_electronically(req, center, token)
 
-        if not submitter_name:
-            flash("Veuillez indiquer votre nom.", "danger")
-            return render_template("centers/sign_request.html", req=req, center=center, token=token)
-
-        if not file or not file.filename:
-            flash("Veuillez sélectionner le document signé.", "danger")
-            return render_template("centers/sign_request.html", req=req, center=center, token=token)
-
-        safe_name = secure_filename(file.filename)
-        if not safe_name:
-            flash("Nom de fichier invalide.", "danger")
-            return render_template("centers/sign_request.html", req=req, center=center, token=token)
-
-        ext = os.path.splitext(safe_name)[1].lower()
-        if ext != ".pdf":
-            flash("Seuls les fichiers PDF sont acceptés pour le document signé.", "danger")
-            return render_template("centers/sign_request.html", req=req, center=center, token=token)
-
-        data = file.read()
-        if data[:4] != b"%PDF":
-            flash("Contenu du fichier invalide — un PDF valide est requis.", "danger")
-            return render_template("centers/sign_request.html", req=req, center=center, token=token)
-
-        detected_mime = "application/pdf"
-
-        if len(data) > _CONVENTION_MAX_BYTES:
-            flash("Le fichier dépasse la limite de 20 Mo.", "danger")
-            return render_template("centers/sign_request.html", req=req, center=center, token=token)
-
-        slug = (
-            re.sub(r"[^a-z0-9]+", "-", os.path.splitext(safe_name)[0].lower()).strip("-")[:40]
-            or "signe"
-        )
-        stored_name = f"{date.today().isoformat()}_contract_signe_{slug}{ext}"
-
-        signed_doc = Document(
-            original_filename=file.filename,
-            stored_filename=stored_name,
-            type=DocumentType.CONTRACT.value,
-            category="convention_signee",
-            mime_type=detected_mime,
-            size_bytes=len(data),
-            description=f"Convention signée — {center.name}",
-        )
-        db.session.add(signed_doc)
-        db.session.flush()
-
-        drive_uploaded = False
-        if current_app.config.get("GOOGLE_SHARED_DRIVE_ID"):
-            try:
-                from app.services.drive import DriveService
-
-                file_id, web_link = DriveService.from_db().upload_file(
-                    data, file.filename, detected_mime, DocumentType.CONTRACT.value
-                )
-                signed_doc.drive_file_id = file_id
-                signed_doc.drive_web_link = web_link
-                drive_uploaded = True
-            except Exception as exc:
-                logger.warning("Drive upload failed for signed document: %s", exc)
-
-        if not drive_uploaded:
-            subdir = os.path.join(current_app.config["UPLOAD_FOLDER"], "contracts")
-            os.makedirs(subdir, exist_ok=True)
-            with open(os.path.join(subdir, stored_name), "wb") as fh:
-                fh.write(data)
-
-        req.signed_document_id = signed_doc.id
-        req.status = SigningStatus.COMPLETED
-        req.submitted_at = datetime.now(UTC)
-        req.submitter_name = submitter_name
-        req.notes = notes
-        db.session.commit()
-
-        portal_url = url_for("centers.detail", center_id=center.id, _external=True)
-        _notify_bureau_signing_completed(center, submitter_name, portal_url)
-
-        return redirect(url_for("centers.sign_thanks"))
-
-    return render_template("centers/sign_request.html", req=req, center=center, token=token)
+    return _render_sign_page(req, center, token)
 
 
 @bp.route("/sign/<token>/document")
@@ -1741,6 +1977,26 @@ def sign_document_download(token: str):
         abort(404)
 
     return send_file(file_path, download_name=doc.original_filename, as_attachment=True)
+
+
+@bp.route("/sign/<token>/document/inline")
+@limiter.limit("30 per hour", key_func=_token_route_key)
+def sign_document_inline(token: str):
+    """Sert le document à signer en inline (viewer intégré, spec §1)."""
+    req = db.session.scalars(db.select(SigningRequest).where(SigningRequest.token == token)).first()
+    if req is None or req.status == SigningStatus.CANCELLED or req.document is None:
+        abort(404)
+    return _serve_token_document(req.document, inline=True)
+
+
+@bp.route("/sign/<token>/signed.pdf")
+@limiter.limit("30 per hour", key_func=_token_route_key)
+def sign_document_signed_pdf(token: str):
+    """Télécharge le PDF signé (électronique ou scan), autorisé par le token (spec §6)."""
+    req = db.session.scalars(db.select(SigningRequest).where(SigningRequest.token == token)).first()
+    if req is None or req.status == SigningStatus.CANCELLED or req.signed_document is None:
+        abort(404)
+    return _serve_token_document(req.signed_document, inline=False)
 
 
 @bp.route("/sign/merci")

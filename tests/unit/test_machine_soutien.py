@@ -152,7 +152,10 @@ class TestMachineSoutienMigration:
             assert colonne is not None, "machines.soutien absente après upgrade"
             assert colonne == ("text", "YES")
 
-            _flask_db(["downgrade"], scratch)  # un cran sous head
+            # head a avancé au-delà de 0046 (spec signature électronique) :
+            # un « downgrade » d'un cran ne redescend plus sous 0046 — on
+            # cible explicitement 0045 pour tester le downgrade de 0046.
+            _flask_db(["downgrade", "0045"], scratch)
             assert _soutien_column(scratch) is None
         finally:
             _drop_scratch_db()
