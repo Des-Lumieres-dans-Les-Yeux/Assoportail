@@ -3,7 +3,9 @@
 HelloAsso is the French payment platform used by associations.
 This module provides:
   - Pydantic schemas for HelloAsso API v5 response payloads
-  - A thin HTTP client (HelloAssoClient) for the REST API
+  - A thin HTTP client (HelloAssoClient) for the REST API, authenticated
+    with OAuth2 client credentials — access_token caché (Redis), refresh_token
+    rotatif persisté chiffré (spec 2026-12-09-helloasso-integration §5 P1)
   - sync_helloasso_memberships(): fetches orders and upserts local Membership rows
 
 Usage (from a Celery task or Flask shell)::
@@ -12,7 +14,8 @@ Usage (from a Celery task or Flask shell)::
     from app.services.helloasso import sync_helloasso_memberships
 
     created = sync_helloasso_memberships(
-        api_token=current_app.config["HELLOASSO_API_TOKEN"],
+        client_id=current_app.config["HELLOASSO_CLIENT_ID"],
+        client_secret=current_app.config["HELLOASSO_CLIENT_SECRET"],
         org_slug=current_app.config["HELLOASSO_ORGANIZATION_SLUG"],
     )
 """
@@ -22,8 +25,11 @@ import secrets
 import string
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 import httpx
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from flask import current_app
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.extensions import db
@@ -33,6 +39,17 @@ from app.models.user import User, UserRole
 logger = logging.getLogger(__name__)
 
 MEMBERSHIP_DURATION_DAYS = 365
+
+# MD-2 (spec §5 P1.3) : cache de l'access_token dans Redis — TTL ~25 min,
+# strictement inférieur à l'expiration du token (expires_in = 1800 s, spec §3) :
+# le cache expire toujours avant le token, qui est alors ré-obtenu avant usage.
+TOKEN_CACHE_KEY = "helloasso:access_token"  # noqa: S105 — nom de clé Redis, pas un secret
+TOKEN_CACHE_TTL_SECONDS = 25 * 60
+
+# Docs HelloAsso (spec §3) : refresh_token valide 1 mois et rotatif (chaque
+# refresh renvoie un nouveau token). L'API ne renvoie pas son expiration —
+# TTL dérivé de la doc, calculé à la persistance.
+REFRESH_TOKEN_TTL_DAYS = 30
 
 
 # ---------------------------------------------------------------------------
@@ -111,22 +128,49 @@ class HelloAssoPage(BaseModel):
 
 
 class HelloAssoClient:
-    """Thin HTTP client for HelloAsso API v5.
+    """Thin HTTP client for HelloAsso API v5 (OAuth2 client credentials).
+
+    L'access_token est obtenu/maintenu par ``_get_access_token`` (cache Redis,
+    refresh_token rotatif chiffré, repli client_credentials) et injecté en
+    Bearer par requête.
 
     Attributes:
-        BASE_URL: Root URL of the HelloAsso REST API.
+        DEFAULT_BASE_URL: Root URL of the HelloAsso REST API (production).
         TIMEOUT: Request timeout in seconds.
     """
 
-    BASE_URL = "https://api.helloasso.com/v5"
+    DEFAULT_BASE_URL = "https://api.helloasso.com/v5"
     TIMEOUT = 15.0
 
-    def __init__(self, api_token: str, org_slug: str) -> None:
-        self._headers = {
-            "Authorization": f"Bearer {api_token}",
+    def __init__(
+        self,
+        client_id: str,
+        client_secret: str,
+        org_slug: str,
+        base_url: str | None = None,
+    ) -> None:
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self._org_slug = org_slug
+        self._base_url = (base_url or self.DEFAULT_BASE_URL).rstrip("/")
+
+    @property
+    def token_url(self) -> str:
+        """OAuth2 token endpoint derived from BASE_URL (MD-1).
+
+        Schéma + hôte + ``/oauth2/token`` : prod
+        ``https://api.helloasso.com/v5`` → ``https://api.helloasso.com/oauth2/token`` ;
+        sandbox de même (spec §3).
+        """
+        parts = urlsplit(self._base_url)
+        return f"{parts.scheme}://{parts.netloc}/oauth2/token"
+
+    def _auth_headers(self) -> dict[str, str]:
+        """Headers de requête avec un Bearer OAuth2 valide (caché/refraîchi)."""
+        return {
+            "Authorization": f"Bearer {_get_access_token(self)}",
             "Accept": "application/json",
         }
-        self._org_slug = org_slug
 
     def get_membership_items(
         self,
@@ -155,10 +199,10 @@ class HelloAssoClient:
         if from_date:
             params["from"] = from_date.strftime("%Y-%m-%dT%H:%M:%S")
 
-        url = f"{self.BASE_URL}/organizations/{self._org_slug}/orders"
+        url = f"{self._base_url}/organizations/{self._org_slug}/orders"
 
         with httpx.Client(timeout=self.TIMEOUT) as client:
-            response = client.get(url, headers=self._headers, params=params)
+            response = client.get(url, headers=self._auth_headers(), params=params)
             response.raise_for_status()
             raw = response.json()
 
@@ -183,12 +227,161 @@ class HelloAssoClient:
 
 
 # ---------------------------------------------------------------------------
+# OAuth2 authentication (spec §5 P1.3 — MD-2 / MD-3)
+# ---------------------------------------------------------------------------
+
+
+def _get_fernet() -> MultiFernet:
+    """Build a MultiFernet from the app's ENCRYPTION_KEYS config list.
+
+    Même pattern que ``app.services.gmail._get_fernet`` (spec §5 P1.3 :
+    pattern MultiFernet de ``google_app_credentials``).
+    """
+    keys = current_app.config.get("ENCRYPTION_KEYS", [])
+    if not keys:
+        raise RuntimeError("ENCRYPTION_KEYS is not configured. Add at least one Fernet key.")
+    return MultiFernet([Fernet(k.encode()) for k in keys])
+
+
+def _get_access_token(client: HelloAssoClient) -> str:
+    """Return a valid ``access_token`` : cache Redis → refresh stocké → client_credentials.
+
+    Ordre (spec §5 P1.3, MD-2/MD-3) :
+      1. cache Redis (TTL 25 min < expiration du token 30 min) — hit : renvoyé ;
+      2. ``refresh_token`` stocké (chiffré, rotatif) : tentative de refresh ;
+         refusé (invalide/expiré) → repli sur client_credentials ;
+      3. ``client_credentials`` (client_id + client_secret).
+
+    Tout échange réussi renvoyant un ``refresh_token`` le persiste (rotation)
+    et met l'``access_token`` en cache.
+    """
+    cached = _cache_get_token()
+    if cached:
+        return cached
+
+    refresh_token = _load_stored_refresh_token()
+    if refresh_token:
+        try:
+            data = _exchange_token(
+                client,
+                {
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                    "client_id": client._client_id,
+                    "client_secret": client._client_secret,
+                },
+            )
+        except httpx.HTTPError as exc:
+            # Refresh refusé (invalide/expiré côté serveur) : repli sur
+            # client_credentials (spec §5 P1.3).
+            logger.warning("HelloAsso refresh token refusé (%s) — repli client_credentials", exc)
+        else:
+            return _finish_token_exchange(data)
+
+    data = _exchange_token(
+        client,
+        {
+            "grant_type": "client_credentials",
+            "client_id": client._client_id,
+            "client_secret": client._client_secret,
+        },
+    )
+    return _finish_token_exchange(data)
+
+
+def _exchange_token(client: HelloAssoClient, grant: dict[str, str]) -> dict:
+    """POST l'endpoint OAuth2 de token (corps form-encoded, RFC 6749).
+
+    Raises:
+        httpx.HTTPStatusError: on non-2xx responses (e.g. ``invalid_grant``).
+    """
+    response = httpx.post(client.token_url, data=grant, timeout=client.TIMEOUT)
+    response.raise_for_status()
+    return response.json()
+
+
+def _finish_token_exchange(data: dict) -> str:
+    """Persiste le refresh_token rotatif (si renvoyé) et cache l'access_token."""
+    access_token = data["access_token"]
+    new_refresh_token = data.get("refresh_token")
+    if new_refresh_token:
+        _persist_refresh_token(new_refresh_token)
+    _cache_set_token(access_token)
+    return access_token
+
+
+def _persist_refresh_token(refresh_token: str) -> None:
+    """Upsert la ligne unique ``helloasso_credentials`` avec le token chiffré.
+
+    Le token est rotatif (chaque refresh renvoie un nouveau, spec §3) : la
+    ligne est remplacée. Expiration = TTL documentée (1 mois) à partir de
+    maintenant — l'API ne renvoie pas la sienne.
+    """
+    from app.models.helloasso import HelloAssoCredentials
+
+    now = datetime.now(UTC)
+    row = db.session.get(HelloAssoCredentials, 1)
+    if row is None:
+        row = HelloAssoCredentials(id=1)
+        db.session.add(row)
+    row.refresh_token_encrypted = _get_fernet().encrypt(refresh_token.encode()).decode()
+    row.refresh_expires_at = now + timedelta(days=REFRESH_TOKEN_TTL_DAYS)
+    row.updated_at = now
+    db.session.commit()
+
+
+def _load_stored_refresh_token() -> str | None:
+    """Renvoie le refresh_token stocké (déchiffré), ou None si absent/expiré.
+
+    Un refresh_token expiré (TTL documentée dépassée) n'est pas tenté : on
+    va directement à client_credentials pour ne pas brûler un appel
+    rate-limité (spec §3). Échec de déchiffrement (rotation de clés) → None
+    lui aussi → repli client_credentials.
+    """
+    from app.models.helloasso import HelloAssoCredentials
+
+    row = db.session.get(HelloAssoCredentials, 1)
+    if row is None or row.refresh_expires_at <= datetime.now(UTC):
+        return None
+    try:
+        return _get_fernet().decrypt(row.refresh_token_encrypted.encode()).decode()
+    except InvalidToken:
+        logger.warning("HelloAsso refresh token illisible (clé ?) — repli client_credentials")
+        return None
+
+
+def _cache_get_token() -> str | None:
+    """Lit l'access_token en cache ; fail-open si Redis est indisponible (MD-2)."""
+    import redis
+
+    try:
+        uri = current_app.config.get("RATELIMIT_STORAGE_URI", "redis://localhost:6379/0")
+        value = redis.from_url(uri).get(TOKEN_CACHE_KEY)
+        return value.decode() if value else None
+    except Exception:
+        logger.warning("Cache token HelloAsso illisible — repli sans cache", exc_info=True)
+        return None
+
+
+def _cache_set_token(access_token: str) -> None:
+    """Cache l'access_token avec un TTL < expiration du token ; fail-open (MD-2)."""
+    import redis
+
+    try:
+        uri = current_app.config.get("RATELIMIT_STORAGE_URI", "redis://localhost:6379/0")
+        redis.from_url(uri).set(TOKEN_CACHE_KEY, access_token, ex=TOKEN_CACHE_TTL_SECONDS)
+    except Exception:
+        logger.warning("Cache token HelloAsso indisponible — non mis en cache", exc_info=True)
+
+
+# ---------------------------------------------------------------------------
 # Sync service
 # ---------------------------------------------------------------------------
 
 
 def sync_helloasso_memberships(
-    api_token: str,
+    client_id: str,
+    client_secret: str,
     org_slug: str,
     from_date: datetime | None = None,
 ) -> int:
@@ -202,7 +395,8 @@ def sync_helloasso_memberships(
     automatically with a random password (the user must reset it on first login).
 
     Args:
-        api_token: HelloAsso API bearer token (from ``.env``).
+        client_id: HelloAsso OAuth2 client ID (from ``.env``).
+        client_secret: HelloAsso OAuth2 client secret (from ``.env``).
         org_slug: Organisation slug (from ``.env``).
         from_date: Lower bound for order date filtering. Defaults to 30 days ago.
 
@@ -212,7 +406,12 @@ def sync_helloasso_memberships(
     if from_date is None:
         from_date = datetime.now(UTC) - timedelta(days=30)
 
-    client = HelloAssoClient(api_token, org_slug)
+    client = HelloAssoClient(
+        client_id,
+        client_secret,
+        org_slug,
+        base_url=current_app.config.get("HELLOASSO_BASE_URL") or None,
+    )
     created = 0
     page = 1
 
