@@ -95,6 +95,9 @@ class HelloAssoItem(BaseModel):
         type: Item type — ``"Membership"``, ``"Donation"``, ``"Payment"``, …
         order: Reference to the parent order.
         user: Beneficiary user (may differ from the payer).
+        name: Product name (API v5 ``OrderItem.name``) — absent → None
+            (spec P2b-1 R1, défensif : la classification soutien s'appuie
+            dessus quand elle est configurée).
     """
 
     id: int
@@ -103,6 +106,7 @@ class HelloAssoItem(BaseModel):
     type: str
     order: HelloAssoOrderRef
     user: HelloAssoItemUser | None = None
+    name: str | None = None
 
     @field_validator("amount", mode="before")
     @classmethod
@@ -379,17 +383,76 @@ def _cache_set_token(access_token: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _load_supporter_patterns() -> list[str]:
+    """Lit les patterns « soutien » des réglages portail (spec P2b-1 R4/MD-B).
+
+    Liste JSON de sous-chaînes, comparées en minuscules (insensibles à la
+    casse, flexibles entre années : « soutien » capture « Membre de soutien
+    2027 » puis « … 2028 »). Absents / vides / JSON illisible → liste vide :
+    tout est traité comme actif (comportement P2 préservé par défaut).
+    """
+    import json
+
+    from app.models.helloasso import HelloAssoSettings
+
+    row = db.session.get(HelloAssoSettings, 1)
+    raw = (row.supporter_patterns or "").strip() if row else ""
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        logger.warning(
+            "HelloAsso : supporter_patterns illisible (%r) — tout traité comme actif", raw
+        )
+        return []
+    if not isinstance(parsed, list):
+        logger.warning(
+            "HelloAsso : supporter_patterns n'est pas une liste JSON (%r) — tout actif", raw
+        )
+        return []
+    return [p.strip().lower() for p in parsed if isinstance(p, str) and p.strip()]
+
+
+def _is_supporter_item(item: HelloAssoItem, patterns: list[str]) -> bool:
+    """Classifie un item Membership/Processed en soutien (spec P2b-1 R4).
+
+    Patterns vides → False (tout actif). Sinon le nom (en minuscules) doit
+    contenir une des patterns (elles aussi en minuscules) ; un nom absent
+    alors que des patterns sont configurés → actif + warning (défensif R1).
+    """
+    if not patterns:
+        return False
+    if item.name is None:
+        logger.warning(
+            "HelloAsso : item %s sans nom alors que supporter_patterns est "
+            "configuré — traité comme actif",
+            item.id,
+        )
+        return False
+    name = item.name.lower()
+    return any(pattern in name for pattern in patterns)
+
+
 def sync_helloasso_memberships(
     client_id: str,
     client_secret: str,
     org_slug: str,
     from_date: datetime | None = None,
 ) -> int:
-    """Fetch HelloAsso membership orders and create local Membership records.
+    """Fetch HelloAsso membership orders and import them locally.
 
-    Processes only items of type ``"Membership"`` in state ``"Processed"``.
-    Uses ``helloasso_order_id`` for deduplication — already-imported orders
-    are silently skipped.
+    Processes only items of type ``"Membership"`` in state ``"Processed"``,
+    then classifies each item actif / soutien (spec P2b-1 R4) : le nom de
+    l'item contient une des ``supporter_patterns`` des réglages portail →
+    SOUTIEN, importé dans ``helloasso_supporters`` SANS compte portail
+    (dédup par ``helloasso_item_id``, aucun User/Membership/email bureau —
+    R5/MD-A/MD-E) ; sinon → ACTIF, chemin P2 inchangé (compte en attente +
+    email bureau + Membership + dédup commande). Patterns vides ou illisible
+    → tout actif (comportement P2 préservé par défaut).
+
+    Uses ``helloasso_order_id`` (actif) / ``helloasso_item_id`` (soutien) for
+    deduplication — already-imported items are silently skipped.
 
     If the beneficiary email is not in the database, a new User is created
     INACTIVE (``is_active=False``, random password — MD-1) : compte en attente
@@ -397,11 +460,12 @@ def sync_helloasso_memberships(
     créé déclenche un email « nouveau membre à qualifier » aux membres du
     bureau (spec §5 P2, MD-4).
 
-    Anti-backfill (spec §5 P2, MD-3) : ``from_date`` résolu par priorité
-    paramètre explicite > watermark stocké (``helloasso_sync_state``, MD-2) >
-    flag ``HELLOASSO_SYNC_FROM`` > défaut 30 jours. Après un run ayant importé
-    au moins une adhésion, le watermark avance à la date de commande MAX
-    importée.
+    Anti-backfill (spec §5 P2, MD-3 ; spec P2b-1 R6/R7) : ``from_date`` résolu
+    par priorité paramètre explicite > watermark stocké
+    (``helloasso_sync_state``, MD-2) > ``helloasso_settings.start_date``
+    (réglages portail) > flag ``HELLOASSO_SYNC_FROM`` > défaut 30 jours.
+    Après un run ayant importé au moins un élément (actif OU soutien), le
+    watermark avance à la date de commande MAX importée.
 
     Args:
         client_id: HelloAsso OAuth2 client ID (from ``.env``).
@@ -411,9 +475,13 @@ def sync_helloasso_memberships(
             comme ci-dessus (MD-3).
 
     Returns:
-        Number of new Membership records created in this run.
+        Number of new Membership records created in this run (soutiens non
+        comptés — ils ne créent pas d'adhésion).
     """
+    from app.models.helloasso import HelloAssoSupporter
+
     from_date = _resolve_from_date(from_date)
+    supporter_patterns = _load_supporter_patterns()
 
     client = HelloAssoClient(
         client_id,
@@ -443,6 +511,47 @@ def sync_helloasso_memberships(
                 continue
 
             order_id = str(item.order.id)
+
+            if _is_supporter_item(item, supporter_patterns):
+                # Soutien (spec P2b-1 R5) : ligne dédiée SANS compte portail —
+                # dédup par item_id (MD-E), aucun User/Membership/email bureau.
+                try:
+                    with db.session.begin_nested():
+                        existing_supporter = db.session.execute(
+                            db.select(HelloAssoSupporter).filter_by(helloasso_item_id=item.id)
+                        ).scalar_one_or_none()
+
+                        if not existing_supporter:
+                            beneficiary = item.user or item.order.payer
+                            started = item.order.date.date()
+                            db.session.add(
+                                HelloAssoSupporter(
+                                    helloasso_item_id=item.id,
+                                    helloasso_order_id=order_id,
+                                    first_name=beneficiary.first_name,
+                                    last_name=beneficiary.last_name,
+                                    email=beneficiary.email.lower(),
+                                    amount=Decimal(item.amount) / 100,
+                                    order_date=started,
+                                    started_at=started,
+                                    expires_at=started + timedelta(days=MEMBERSHIP_DURATION_DAYS),
+                                )
+                            )
+                            # R6 : le watermark avance aussi sur les soutiens.
+                            if max_order_date is None or started > max_order_date:
+                                max_order_date = started
+                            logger.info(
+                                "Imported HelloAsso supporter for %s (order %s)",
+                                beneficiary.email,
+                                order_id,
+                            )
+                except Exception:
+                    # Même garde que le chemin actif : un item malformé ne
+                    # doit pas faire tomber tout le run (savepoint isolé).
+                    logger.exception(
+                        "Skipping malformed HelloAsso supporter item (order %s)", order_id
+                    )
+                continue
 
             try:
                 with db.session.begin_nested():
@@ -517,20 +626,26 @@ def sync_helloasso_memberships(
 
 
 def _resolve_from_date(explicit: datetime | None) -> datetime:
-    """Résout le départ de la fenêtre de synchro (spec §5 P2, MD-3).
+    """Résout le départ de la fenêtre de synchro (spec §5 P2 MD-3 ; P2b-1 R7).
 
     Priorité : paramètre explicite > watermark stocké
-    (``helloasso_sync_state``, MD-2) > flag ``HELLOASSO_SYNC_FROM`` (date
-    ISO ; illisible → warning loggé + défaut) > défaut existant : now − 30 j.
+    (``helloasso_sync_state``, MD-2) > ``helloasso_settings.start_date``
+    (réglages portail — décision 2-a : le portail prime sur le flag env) >
+    flag ``HELLOASSO_SYNC_FROM`` (date ISO ; illisible → warning loggé +
+    défaut) > défaut existant : now − 30 j.
     """
     if explicit is not None:
         return explicit
 
-    from app.models.helloasso import HelloAssoSyncState
+    from app.models.helloasso import HelloAssoSettings, HelloAssoSyncState
 
     state = db.session.get(HelloAssoSyncState, 1)
     if state is not None and state.last_order_date is not None:
         return datetime.combine(state.last_order_date, time.min, tzinfo=UTC)
+
+    settings = db.session.get(HelloAssoSettings, 1)
+    if settings is not None and settings.start_date is not None:
+        return datetime.combine(settings.start_date, time.min, tzinfo=UTC)
 
     raw = (current_app.config.get("HELLOASSO_SYNC_FROM") or "").strip()
     if raw:

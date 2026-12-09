@@ -19,6 +19,7 @@ def sync_helloasso() -> str:
     Returns:
         Human-readable summary string (logged by Celery).
     """
+    from app.models.helloasso import HelloAssoSettings
     from app.services.helloasso import sync_helloasso_memberships
 
     client_id: str = current_app.config.get("HELLOASSO_CLIENT_ID", "")
@@ -28,6 +29,12 @@ def sync_helloasso() -> str:
     if not client_id or not client_secret or not org_slug:
         logger.warning("HelloAsso credentials not configured — skipping sync")
         return "skipped: credentials missing"
+
+    # Spec P2b-1 R8 : les réglages métier vivent dans le portail (décision
+    # 2-a). Pas de ligne settings → activé (rétrocompatibilité).
+    if not HelloAssoSettings.get().sync_enabled:
+        logger.warning("HelloAsso : synchro désactivée dans les réglages portail — skipping sync")
+        return "skipped: sync disabled in portal settings"
 
     try:
         count = sync_helloasso_memberships(client_id, client_secret, org_slug)
