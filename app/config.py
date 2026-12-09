@@ -117,6 +117,11 @@ class Config:
     # Optionnel — défaut prod ; sandbox : https://api.helloasso-sandbox.com/v5.
     # L'endpoint OAuth2 de token en est dérivé (schéma + hôte + /oauth2/token).
     HELLOASSO_BASE_URL: str = os.environ.get("HELLOASSO_BASE_URL", "https://api.helloasso.com/v5")
+    # Optionnel — date ISO (AAAA-MM-JJ) de départ du premier run (pas de
+    # backfill : mettre la date de mise en service). Ensuite la synchro est
+    # incrémentale : le watermark en base (helloasso_sync_state, MD-2) est
+    # prioritaire sur ce flag (spec §5 P2, MD-3).
+    HELLOASSO_SYNC_FROM: str = os.environ.get("HELLOASSO_SYNC_FROM", "")
 
     # Web Push notifications (VAPID)
     # Generate with: flask vapid-keys

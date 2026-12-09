@@ -18,7 +18,7 @@ from app.models.event import (
     Expense,
     VolunteerSlotAvailability,
 )
-from app.models.helloasso import HelloAssoCredentials
+from app.models.helloasso import HelloAssoCredentials, HelloAssoSyncState
 from app.models.machine import Machine, MachineInstallation, MaintenanceRecord
 from app.models.mailing import MailingCampaign, MailingRecipient
 from app.models.meeting import Meeting
@@ -51,6 +51,7 @@ __all__ = [
     "EventVolunteer",
     "GmailToken",
     "HelloAssoCredentials",
+    "HelloAssoSyncState",
     "InboundEmail",
     "MailingCampaign",
     "MailingRecipient",

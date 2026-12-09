@@ -147,6 +147,33 @@ def send_installation_request_email(
     _deliver(to_email, subject, body)
 
 
+def send_new_member_pending_email(
+    to_email: str,
+    full_name: str,
+    member_name: str,
+    member_email: str,
+    portal_url: str,
+) -> None:
+    """Notify a bureau member of a new pending member account to qualify.
+
+    Spec 2026-12-09-helloasso-integration §5 P2 (MD-4) : une adhésion
+    HelloAsso importée pour une personne inconnue du portail crée un compte
+    EN ATTENTE — le bureau le qualifie (rôle, activation) via sa fiche.
+    """
+    subject = f"Nouveau membre à qualifier — {member_name}"
+    body = (
+        f"Bonjour {full_name},\n\n"
+        f"Une adhésion HelloAsso a été importée pour « {member_name} » "
+        f"({member_email}), personne jusqu'ici inconnue du portail.\n\n"
+        f"Un compte en attente a été créé : le bureau doit le qualifier "
+        f"(rôle, activation) depuis sa fiche.\n\n"
+        f"Consulter la fiche : {portal_url}\n\n"
+        f"Cordialement,\n"
+        f"Assoportail (notification automatique)"
+    )
+    _deliver(to_email, subject, body)
+
+
 def send_breakdown_alert_email(
     to_email: str,
     full_name: str,

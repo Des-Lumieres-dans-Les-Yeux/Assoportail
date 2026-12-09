@@ -30,6 +30,7 @@ def make_celery() -> Celery:
             "app.tasks.email_polling",
             "app.tasks.email_rules",
             "app.tasks.events",
+            "app.tasks.helloasso_sync",
             "app.tasks.mailing",
             "app.tasks.notifications",
             "app.tasks.reminders",
@@ -78,6 +79,10 @@ def make_celery() -> Celery:
         "publish-scheduled-social-posts": {
             "task": "tasks.publish_scheduled_social_posts",
             "schedule": 300.0,  # every 5 minutes
+        },
+        "sync-helloasso-memberships": {
+            "task": "tasks.sync_helloasso",
+            "schedule": 1800.0,  # every 30 minutes (spec 2026-12-09 §5 P2)
         },
     }
     celery_app.conf.timezone = "UTC"

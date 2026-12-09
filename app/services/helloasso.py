@@ -23,13 +23,13 @@ Usage (from a Celery task or Flask shell)::
 import logging
 import secrets
 import string
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from urllib.parse import urlsplit
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
-from flask import current_app
+from flask import current_app, url_for
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.extensions import db
@@ -392,19 +392,28 @@ def sync_helloasso_memberships(
     are silently skipped.
 
     If the beneficiary email is not in the database, a new User is created
-    automatically with a random password (the user must reset it on first login).
+    INACTIVE (``is_active=False``, random password — MD-1) : compte en attente
+    que le bureau qualifie (rôle, activation). Chaque compte nouvellement
+    créé déclenche un email « nouveau membre à qualifier » aux membres du
+    bureau (spec §5 P2, MD-4).
+
+    Anti-backfill (spec §5 P2, MD-3) : ``from_date`` résolu par priorité
+    paramètre explicite > watermark stocké (``helloasso_sync_state``, MD-2) >
+    flag ``HELLOASSO_SYNC_FROM`` > défaut 30 jours. Après un run ayant importé
+    au moins une adhésion, le watermark avance à la date de commande MAX
+    importée.
 
     Args:
         client_id: HelloAsso OAuth2 client ID (from ``.env``).
         client_secret: HelloAsso OAuth2 client secret (from ``.env``).
         org_slug: Organisation slug (from ``.env``).
-        from_date: Lower bound for order date filtering. Defaults to 30 days ago.
+        from_date: Lower bound for order date filtering. ``None`` → résolu
+            comme ci-dessus (MD-3).
 
     Returns:
         Number of new Membership records created in this run.
     """
-    if from_date is None:
-        from_date = datetime.now(UTC) - timedelta(days=30)
+    from_date = _resolve_from_date(from_date)
 
     client = HelloAssoClient(
         client_id,
@@ -413,6 +422,8 @@ def sync_helloasso_memberships(
         base_url=current_app.config.get("HELLOASSO_BASE_URL") or None,
     )
     created = 0
+    max_order_date: date | None = None
+    new_members: list[tuple[User, str, str]] = []
     page = 1
 
     while True:
@@ -446,21 +457,26 @@ def sync_helloasso_memberships(
                             db.select(User).filter_by(email=email)
                         ).scalar_one_or_none()
 
+                        is_new_user = False
                         if not user:
                             first = (
                                 item.user.first_name if item.user else item.order.payer.first_name
                             )
                             last = item.user.last_name if item.user else item.order.payer.last_name
+                            # Spec §5 P2 : compte EN ATTENTE (is_active=False) —
+                            # le bureau qualifie (rôle, activation) ; notification
+                            # email en fin de run (_notify_bureau_new_members).
                             user = User(
                                 email=email,
                                 first_name=first,
                                 last_name=last,
                                 role=UserRole.MEMBER,
-                                is_active=True,
+                                is_active=False,
                             )
                             user.set_password(_random_password())
                             db.session.add(user)
                             db.session.flush()  # populate user.id before the FK insert
+                            is_new_user = True
 
                         started = item.order.date.date()
                         membership = Membership(
@@ -474,6 +490,10 @@ def sync_helloasso_memberships(
                         )
                         db.session.add(membership)
                         created += 1
+                        if max_order_date is None or started > max_order_date:
+                            max_order_date = started
+                        if is_new_user:
+                            new_members.append((user, f"{first} {last}", email))
                         logger.info(
                             "Imported HelloAsso membership for %s (order %s)",
                             email,
@@ -491,7 +511,103 @@ def sync_helloasso_memberships(
         page += 1
 
     db.session.commit()
+    _update_sync_watermark(max_order_date)
+    _notify_bureau_new_members(new_members)
     return created
+
+
+def _resolve_from_date(explicit: datetime | None) -> datetime:
+    """Résout le départ de la fenêtre de synchro (spec §5 P2, MD-3).
+
+    Priorité : paramètre explicite > watermark stocké
+    (``helloasso_sync_state``, MD-2) > flag ``HELLOASSO_SYNC_FROM`` (date
+    ISO ; illisible → warning loggé + défaut) > défaut existant : now − 30 j.
+    """
+    if explicit is not None:
+        return explicit
+
+    from app.models.helloasso import HelloAssoSyncState
+
+    state = db.session.get(HelloAssoSyncState, 1)
+    if state is not None and state.last_order_date is not None:
+        return datetime.combine(state.last_order_date, time.min, tzinfo=UTC)
+
+    raw = (current_app.config.get("HELLOASSO_SYNC_FROM") or "").strip()
+    if raw:
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            logger.warning("HELLOASSO_SYNC_FROM illisible (%r) — défaut : now − 30 jours", raw)
+        else:
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+    return datetime.now(UTC) - timedelta(days=30)
+
+
+def _update_sync_watermark(max_order_date: date | None) -> None:
+    """Fait avancer le watermark anti-backfill après un run (MD-2/MD-3).
+
+    ``max_order_date`` = date de commande MAX importée pendant le run
+    (``None`` si aucun import → watermark inchangé). Le watermark ne recule
+    jamais : un run avec fenêtre explicite plus ancienne ne doit pas le
+    ramener en arrière (les dédup par ``helloasso_order_id`` couvrent le
+    reste).
+    """
+    if max_order_date is None:
+        return
+
+    from app.models.helloasso import HelloAssoSyncState
+
+    now = datetime.now(UTC)
+    state = db.session.get(HelloAssoSyncState, 1)
+    if state is None:
+        state = HelloAssoSyncState(id=1)
+        db.session.add(state)
+    if state.last_order_date is None or max_order_date > state.last_order_date:
+        state.last_order_date = max_order_date
+    state.updated_at = now
+    db.session.commit()
+
+
+def _notify_bureau_new_members(new_members: list[tuple[User, str, str]]) -> None:
+    """Email tous les membres du bureau sur les comptes en attente créés (MD-4).
+
+    Une seule requête bureau par run. Try/except par destinataire : un
+    échec d'email ne bloque JAMAIS l'import (log + continue). Zéro bureau →
+    warning loggé ; les comptes inactifs sont créés quand même.
+    """
+    if not new_members:
+        return
+
+    from app.services.mailer import send_new_member_pending_email
+
+    bureau_users = db.session.scalars(db.select(User).where(User.role == UserRole.BUREAU)).all()
+    if not bureau_users:
+        logger.warning(
+            "HelloAsso : %d nouveau(x) compte(s) en attente créé(s) — aucun membre du "
+            "bureau à notifier, qualification manuelle requise",
+            len(new_members),
+        )
+        return
+
+    for user, member_name, member_email in new_members:
+        for bu in bureau_users:
+            if not bu.email:
+                continue
+            try:
+                send_new_member_pending_email(
+                    to_email=bu.email,
+                    full_name=bu.full_name,
+                    member_name=member_name,
+                    member_email=member_email,
+                    portal_url=url_for("members.detail", user_id=user.id, _external=True),
+                )
+            except Exception:
+                logger.exception(
+                    "Notification bureau échouée (%s ← nouveau membre %s)",
+                    bu.email,
+                    member_email,
+                )
 
 
 def _random_password() -> str:
