@@ -157,6 +157,48 @@
   <h3 class="h6 mb-2">Convention de prêt</h3>
   {% if center.convention_document %}
   {% set doc = center.convention_document %}
+  {% if signed_convention %}
+  {% set sdoc = signed_convention.signed_document %}
+  <div class="border rounded bg-light mb-2" style="max-width: 36rem;">
+    <div class="d-flex align-items-center gap-3 p-3">
+      <i class="bi bi-file-earmark-text fs-3 text-secondary" aria-hidden="true"></i>
+      <div class="flex-grow-1 min-w-0">
+        <a href="{{ url_for('documents.download', document_id=sdoc.id) }}"
+           class="fw-semibold text-decoration-none text-truncate d-block"
+           target="_blank">{{ sdoc.original_filename }}</a>
+        {% if signed_convention.submitted_at and signed_convention.submitter_name %}
+        <span class="badge bg-success-subtle text-success border border-success-subtle mt-1" style="white-space:normal; text-align:left">Signé le {{ signed_date_fr }} par {{ signed_convention.submitter_name }}</span>
+        {% elif signed_convention.submitted_at %}
+        <span class="badge bg-success-subtle text-success border border-success-subtle mt-1" style="white-space:normal; text-align:left">Signé le {{ signed_date_fr }}</span>
+        {% elif signed_convention.submitter_name %}
+        <span class="badge bg-success-subtle text-success border border-success-subtle mt-1" style="white-space:normal; text-align:left">Signé par {{ signed_convention.submitter_name }}</span>
+        {% endif %}
+        <small class="text-muted d-block mt-1">{{ (sdoc.size_bytes / 1024) | round(1) }} Ko{% if signed_convention.signature_method in ('drawn', 'imported') %} — signature électronique{% elif signed_convention.signature_method == 'scan' %} — scan téléversé le {{ sdoc.uploaded_at.strftime('%d/%m/%Y') }}{% endif %}</small>
+      </div>
+    </div>
+    <details class="border-top">
+      <summary class="small text-muted px-3 py-2">Version initiale</summary>
+      <div class="d-flex align-items-center gap-3 px-3 pb-3">
+        <i class="bi bi-file-earmark-text text-secondary" aria-hidden="true"></i>
+        <div class="flex-grow-1 min-w-0">
+          <a href="{{ url_for('documents.download', document_id=doc.id) }}"
+             class="text-decoration-none text-truncate d-block"
+             target="_blank">{{ doc.original_filename }}</a>
+          <small class="text-muted">{{ (doc.size_bytes / 1024) | round(1) }} Ko · téléversé le {{ doc.uploaded_at.strftime('%d/%m/%Y') }}</small>
+        </div>
+        {% if current_user.is_bureau %}
+        <form method="post" action="{{ url_for('centers.convention_detach', center_id=center.id) }}"
+              data-confirm="Détacher la convention ? Le fichier reste dans la galerie.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-outline-danger btn-sm" aria-label="Détacher la convention">
+            <i class="bi bi-x-lg" aria-hidden="true"></i>
+          </button>
+        </form>
+        {% endif %}
+      </div>
+    </details>
+  </div>
+  {% else %}
   <div class="d-flex align-items-center gap-3 border rounded p-3 bg-light mb-2" style="max-width: 36rem;">
     <i class="bi bi-file-earmark-text fs-3 text-secondary" aria-hidden="true"></i>
     <div class="flex-grow-1 min-w-0">
@@ -178,6 +220,7 @@
     </form>
     {% endif %}
   </div>
+  {% endif %}
   {% else %}
   <p class="text-muted mb-2">Aucune convention enregistrée.</p>
   {% endif %}

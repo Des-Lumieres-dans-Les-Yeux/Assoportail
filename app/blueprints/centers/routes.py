@@ -259,6 +259,29 @@ def detail(center_id: int):
         .order_by(Machine.manufacturer, Machine.model)
     ).all()
 
+    # Convention signée mise en avant (spec 2026-12-09 convention-signee-
+    # affichage R1) : demande complétée la plus récente (submitted_at desc,
+    # NULL en dernier) portant sur le pointeur de convention courant et ayant
+    # un signed_document. Sans convention pointée → jamais de signed_convention.
+    signed_convention = None
+    signed_date_fr = None
+    if center.convention_document is not None:
+        candidates = [
+            sr
+            for sr in center.signing_requests
+            if sr.status == SigningStatus.COMPLETED
+            and sr.signed_document is not None
+            and sr.document_id == center.convention_document_id
+        ]
+        if candidates:
+            signed_convention = max(
+                candidates, key=lambda sr: sr.submitted_at or datetime.min.replace(tzinfo=UTC)
+            )
+            if signed_convention.submitted_at is not None:
+                from app.services.signature import format_fr_date
+
+                signed_date_fr = format_fr_date(signed_convention.submitted_at.date())
+
     return render_template(
         "centers/detail.html",
         center=center,
@@ -270,6 +293,8 @@ def detail(center_id: int):
         modal_machines=all_machines,
         preselect_machine_id=preselect_machine_id,
         today=date.today().isoformat(),
+        signed_convention=signed_convention,
+        signed_date_fr=signed_date_fr,
     )
 
 
