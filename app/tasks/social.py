@@ -773,7 +773,10 @@ def _publish_linkedin(post_id: int) -> dict:
         "lifecycleState": "PUBLISHED",
     }
 
-    if image_urns:
+    # LinkedIn : multiImage exige ≥2 images ; une image seule passe par content.media.
+    if len(image_urns) == 1:
+        payload["content"] = {"media": {"id": image_urns[0]}}
+    elif image_urns:
         payload["content"] = {
             "multiImage": {
                 "images": [{"id": urn} for urn in image_urns],
@@ -786,11 +789,14 @@ def _publish_linkedin(post_id: int) -> dict:
             "Authorization": f"Bearer {token}",
             "LinkedIn-Version": api_version,
             "Content-Type": "application/json",
+            "X-Restli-Protocol-Version": "2.0.0",
         },
         json=payload,
         timeout=30,
     )
-    r.raise_for_status()
+    if r.status_code >= 400:
+        # raise_for_status ne propage pas le corps : illisible dans SocialPublishLog.
+        raise RuntimeError(f"LinkedIn posts API HTTP {r.status_code}: {r.text[:500]}")
 
     # LinkedIn returns the post URN in the x-restli-id header
     post_urn = r.headers.get("x-restli-id", "")

@@ -23,8 +23,15 @@ from sqlalchemy import func
 from werkzeug.test import TestResponse
 
 from app.extensions import db as _db
-from app.models.social import SocialAccount, SocialPlatform
-from app.services.gmail import decrypt_token
+from app.models.social import (
+    SocialAccount,
+    SocialPlatform,
+    SocialPost,
+    SocialPostImage,
+    SocialPostProcessedImage,
+)
+from app.services.gmail import decrypt_token, encrypt_token
+from tests.conftest import UserInfo
 
 # ---------------------------------------------------------------------------
 # Constantes du stub LinkedIn
@@ -351,3 +358,223 @@ class TestLinkedinPagination:
         # Sécurité : aucun jeton dans les logs ajoutés.
         assert ACCESS_TOKEN not in caplog.text
         assert REFRESH_TOKEN not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# _publish_linkedin — payload de la Posts API (bug prod 422, 2026-12-09)
+# ---------------------------------------------------------------------------
+#
+# Contrat LinkedIn (MultiImage API) : multiImage exige ≥2 images ; une image
+# seule doit passer par content.media. Le POST /rest/posts exige aussi le
+# header X-Restli-Protocol-Version: 2.0.0 et une erreur HTTP doit remonter
+# avec le corps de la réponse (diagnostic en prod via SocialPublishLog).
+
+
+@dataclasses.dataclass
+class LinkedinPublishStub:
+    """Réponses du faux httpx pour ``_publish_linkedin``.
+
+    Route par URL : initializeUpload → 200 avec uploadUrl/image URN unique
+    par appel ; PUT uploadUrl → 201 ; POST /rest/posts → 201 (ou
+    ``posts_status``/``posts_body`` pour simuler une erreur) et capture le
+    payload JSON + les headers reçus.
+    """
+
+    calls: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    post_payload: dict | None = None
+    post_headers: dict | None = None
+    posts_status: int = 201
+    posts_body: str = ""
+    upload_seq: int = 0
+
+
+@pytest.fixture
+def linkedin_publish_api(monkeypatch: pytest.MonkeyPatch) -> LinkedinPublishStub:
+    """Mocker httpx pour la publication : post (upload init + posts) + put."""
+    stub = LinkedinPublishStub()
+
+    def fake_post(url: str, **kwargs: object) -> httpx.Response:
+        stub.calls.append(("POST", url))
+        request = httpx.Request("POST", url)
+        if url == "https://api.linkedin.com/rest/images":
+            stub.upload_seq += 1
+            n = stub.upload_seq
+            return httpx.Response(
+                200,
+                json={
+                    "value": {
+                        "uploadUrl": f"https://uploads.test/{n}",
+                        "image": f"urn:li:image:TEST-{n}",
+                    }
+                },
+                request=request,
+            )
+        if url == "https://api.linkedin.com/rest/posts":
+            stub.post_payload = kwargs.get("json")
+            stub.post_headers = kwargs.get("headers")
+            headers = {"x-restli-id": "urn:li:ugcPost:TEST"} if stub.posts_status < 400 else {}
+            return httpx.Response(
+                stub.posts_status,
+                text=stub.posts_body,
+                headers=headers,
+                request=request,
+            )
+        raise AssertionError(f"POST inattendu vers {url}")
+
+    def fake_put(url: str, **kwargs: object) -> httpx.Response:
+        stub.calls.append(("PUT", url))
+        return httpx.Response(201, request=httpx.Request("PUT", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(httpx, "put", fake_put)
+    return stub
+
+
+def _seed_linkedin_publish(app: Flask, author: UserInfo, *, images: int) -> int:
+    """Compte LinkedIn actif + post avec ``images`` images traitées → post id."""
+    with app.app_context():
+        _db.session.add(
+            SocialAccount(
+                platform=SocialPlatform.LINKEDIN.value,
+                credentials_encrypted=encrypt_token(
+                    {
+                        "access_token": ACCESS_TOKEN,
+                        "organization_id": "111",
+                        "refresh_token": REFRESH_TOKEN,
+                    }
+                ),
+                display_name=NAME_A,
+                connected_by_id=author.id,
+            )
+        )
+        post = SocialPost(
+            title="Post LinkedIn test",
+            body_html="<p>Bonjour</p>",
+            body_text="Bonjour",
+            platforms=[SocialPlatform.LINKEDIN.value],
+            created_by_id=author.id,
+        )
+        _db.session.add(post)
+        _db.session.commit()
+        for position in range(images):
+            image = SocialPostImage(
+                post_id=post.id,
+                original_filename=f"original-{position}.jpg",
+                stored_filename=f"stored-{position}.jpg",
+                position=position,
+            )
+            _db.session.add(image)
+            _db.session.commit()
+            _db.session.add(
+                SocialPostProcessedImage(
+                    post_image_id=image.id,
+                    platform=SocialPlatform.LINKEDIN.value,
+                    stored_filename=f"processed-{position}.jpg",
+                    width=1200,
+                    height=1200,
+                    size_bytes=1024,
+                    mime_type="image/jpeg",
+                )
+            )
+        _db.session.commit()
+        return post.id
+
+
+def _run_publish_linkedin(
+    app: Flask,
+    post_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict:
+    """Appeler ``_publish_linkedin`` avec des octets d'images factices."""
+    from app.tasks import social as social_tasks
+
+    monkeypatch.setattr(
+        social_tasks, "_load_processed_bytes", lambda pid, name: b"\x00jpeg-factice"
+    )
+    with app.app_context():
+        return social_tasks._publish_linkedin(post_id)
+
+
+class TestLinkedinPublishPayload:
+    """Payload du POST /rest/posts : content.media (1 image) vs multiImage (≥2)."""
+
+    def test_single_image_uses_content_media(
+        self,
+        app: Flask,
+        bureau_user: UserInfo,
+        linkedin_publish_api: LinkedinPublishStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """1 image traitée → content == {"media": {"id": <urn>}}, pas multiImage."""
+        post_id = _seed_linkedin_publish(app, bureau_user, images=1)
+        result = _run_publish_linkedin(app, post_id, monkeypatch)
+        payload = linkedin_publish_api.post_payload
+        assert payload is not None
+        assert payload["content"] == {"media": {"id": "urn:li:image:TEST-1"}}
+        assert result["remote_id"] == "urn:li:ugcPost:TEST"
+
+    def test_two_images_keep_multimage(
+        self,
+        app: Flask,
+        bureau_user: UserInfo,
+        linkedin_publish_api: LinkedinPublishStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """2 images traitées → multiImage conservé avec 2 entrées (non-régression)."""
+        post_id = _seed_linkedin_publish(app, bureau_user, images=2)
+        _run_publish_linkedin(app, post_id, monkeypatch)
+        payload = linkedin_publish_api.post_payload
+        assert payload is not None
+        images = payload["content"]["multiImage"]["images"]
+        assert len(images) == 2
+        assert [entry["id"] for entry in images] == [
+            "urn:li:image:TEST-1",
+            "urn:li:image:TEST-2",
+        ]
+
+    def test_no_image_omits_content_key(
+        self,
+        app: Flask,
+        bureau_user: UserInfo,
+        linkedin_publish_api: LinkedinPublishStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """0 image → aucune clé content dans le payload (texte seul)."""
+        post_id = _seed_linkedin_publish(app, bureau_user, images=0)
+        _run_publish_linkedin(app, post_id, monkeypatch)
+        payload = linkedin_publish_api.post_payload
+        assert payload is not None
+        assert "content" not in payload
+
+    def test_posts_sends_restli_protocol_header(
+        self,
+        app: Flask,
+        bureau_user: UserInfo,
+        linkedin_publish_api: LinkedinPublishStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Le POST /rest/posts envoie X-Restli-Protocol-Version: 2.0.0."""
+        post_id = _seed_linkedin_publish(app, bureau_user, images=0)
+        _run_publish_linkedin(app, post_id, monkeypatch)
+        headers = linkedin_publish_api.post_headers
+        assert headers is not None
+        assert headers["X-Restli-Protocol-Version"] == "2.0.0"
+
+    def test_posts_422_error_includes_code_and_body(
+        self,
+        app: Flask,
+        bureau_user: UserInfo,
+        linkedin_publish_api: LinkedinPublishStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Réponse 422 → exception avec le code HTTP + fragment du corps."""
+        post_id = _seed_linkedin_publish(app, bureau_user, images=0)
+        linkedin_publish_api.posts_status = 422
+        linkedin_publish_api.posts_body = (
+            "ServiceException: a multiImage post requires at least 2 images"
+        )
+        with pytest.raises(RuntimeError) as excinfo:
+            _run_publish_linkedin(app, post_id, monkeypatch)
+        message = str(excinfo.value)
+        assert "422" in message
+        assert "at least 2 images" in message
