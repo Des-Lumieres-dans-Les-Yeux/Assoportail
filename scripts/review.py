@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# managed: harness
 """Review gate — marqueur de review + vérification avant commit.
 
 Mécanique (portée de cardinal, ADR 0005 : les gates attrapent les erreurs
@@ -25,14 +26,14 @@ from pathlib import Path
 
 # datetime.UTC n'existe que dans les très récentes versions de Python ;
 # le harnais doit tourner sur le python3 système (>= 3.11 suffit).
-_UTC = timezone.utc  # noqa: UP017
+_UTC = timezone.utc  # noqa: UP017, RUF100
 
 MARKER = "hermes-review.json"
 WAIVER = "hermes-review-waived"
 
 
 def sh(args, cwd=None):
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def fail(msg):

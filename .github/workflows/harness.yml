@@ -35,8 +35,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Install pytest
-        run: pip install pytest
+      - name: Install pytest and ruff
+        run: pip install pytest ruff
       - name: Run gate tests
         run: python -m pytest scripts/tests -q
 
