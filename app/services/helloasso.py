@@ -62,7 +62,9 @@ class HelloAssoPayer(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    email: str
+    # Hotfix 2026-12-10 R1 (défensif) : absent d'un jour l'email du payeur ne
+    # doit plus bloquer la page entière (même mécanique que HelloAssoItemUser).
+    email: str | None = None
     first_name: str = Field(alias="firstName")
     last_name: str = Field(alias="lastName")
 
@@ -80,7 +82,10 @@ class HelloAssoItemUser(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    email: str
+    # Hotfix 2026-12-10 R1 : l'API v5 (endpoint orders) ne renvoie PAS
+    # l'email du bénéficiaire (constat prod 2026-12-10) → optionnel, repli
+    # sur l'email du payeur (résolution R2).
+    email: str | None = None
     first_name: str = Field(alias="firstName")
     last_name: str = Field(alias="lastName")
 
@@ -434,6 +439,18 @@ def _is_supporter_item(item: HelloAssoItem, patterns: list[str]) -> bool:
     return any(pattern in name for pattern in patterns)
 
 
+def _resolve_item_email(item: HelloAssoItem) -> str | None:
+    """Résout l'email d'un item (spec hotfix 2026-12-10 R2).
+
+    Chaîne : email du bénéficiaire (``item.user.email``) sinon email du
+    payeur ; ``None`` si les deux sont absents — l'appelant ne doit alors
+    PAS importer l'item et logge un warning explicite (ids commande + item).
+    """
+    if item.user is not None and item.user.email:
+        return item.user.email
+    return item.order.payer.email
+
+
 def sync_helloasso_memberships(
     client_id: str,
     client_secret: str,
@@ -448,11 +465,18 @@ def sync_helloasso_memberships(
     SOUTIEN, importé dans ``helloasso_supporters`` SANS compte portail
     (dédup par ``helloasso_item_id``, aucun User/Membership/email bureau —
     R5/MD-A/MD-E) ; sinon → ACTIF, chemin P2 inchangé (compte en attente +
-    email bureau + Membership + dédup commande). Patterns vides ou illisible
-    → tout actif (comportement P2 préservé par défaut).
+    email bureau + Membership + dédup item — hotfix 2026-12-10 R5). Patterns
+    vides ou illisible → tout actif (comportement P2 préservé par défaut).
 
-    Uses ``helloasso_order_id`` (actif) / ``helloasso_item_id`` (soutien) for
-    deduplication — already-imported items are silently skipped.
+    Uses ``helloasso_item_id`` for deduplication (chemin actif ET soutien —
+    hotfix 2026-12-10 R5) — already-imported items are silently skipped.
+
+    Email resolution (R2) : email du bénéficiaire (``item.user.email``) sinon
+    celui du payeur ; les deux absents → item non importé (warning nommé,
+    ids commande + item). Une commande portant ≥ 2 adhérents chemin actif
+    dont au moins un sans ``user.email`` est ENTièrement skippee côté actif
+    (R4) : l'email du payeur ne distingue pas deux personnes — aucun compte,
+    aucun import partiel, qualification manuelle via ``add_helloasso_membership``.
 
     If the beneficiary email is not in the database, a new User is created
     INACTIVE (``is_active=False``, random password — MD-1) : compte en attente
@@ -506,6 +530,32 @@ def sync_helloasso_memberships(
             logger.exception("Unexpected error fetching HelloAsso page %d", page)
             break
 
+        # Hotfix 2026-12-10 R4 : décompte PAR PAGE des items éligibles au
+        # chemin actif. Une commande à ≥ 2 adhérents dont au moins un sans
+        # ``user.email`` est entièrement skippee côté actif : l'email du
+        # payeur ne distingue pas deux personnes — aucun compte, aucun import
+        # partiel (qualification manuelle via ``add_helloasso_membership``).
+        # Les items classés soutien ne comptent PAS dans ce décompte (R3).
+        active_by_order: dict[int, list[HelloAssoItem]] = {}
+        for candidate in page_data.data:
+            if candidate.type != "Membership" or candidate.state != "Processed":
+                continue
+            if _is_supporter_item(candidate, supporter_patterns):
+                continue
+            active_by_order.setdefault(candidate.order.id, []).append(candidate)
+
+        skip_active_orders: set[int] = set()
+        for order_pk, candidates in active_by_order.items():
+            if len(candidates) >= 2 and any(not (c.user and c.user.email) for c in candidates):
+                skip_active_orders.add(order_pk)
+                logger.warning(
+                    "HelloAsso : commande %s — %d items adhérents sans email "
+                    "bénéficiaire distinguable : import actif entièrement "
+                    "skippe (qualification manuelle requise)",
+                    order_pk,
+                    len(candidates),
+                )
+
         for item in page_data.data:
             if item.type != "Membership" or item.state != "Processed":
                 continue
@@ -523,28 +573,41 @@ def sync_helloasso_memberships(
 
                         if not existing_supporter:
                             beneficiary = item.user or item.order.payer
-                            started = item.order.date.date()
-                            db.session.add(
-                                HelloAssoSupporter(
-                                    helloasso_item_id=item.id,
-                                    helloasso_order_id=order_id,
-                                    first_name=beneficiary.first_name,
-                                    last_name=beneficiary.last_name,
-                                    email=beneficiary.email.lower(),
-                                    amount=Decimal(item.amount) / 100,
-                                    order_date=started,
-                                    started_at=started,
-                                    expires_at=started + timedelta(days=MEMBERSHIP_DURATION_DAYS),
+                            # R2/R3 : noms toujours du bénéficiaire, email
+                            # résolu R2 ; ``HelloAssoSupporter.email`` reste
+                            # NOT NULL → pas d'email identifiable, pas d'import.
+                            email = _resolve_item_email(item)
+                            if email is None:
+                                logger.warning(
+                                    "HelloAsso : item soutien %s (commande %s) "
+                                    "sans email identifiable — non importé",
+                                    item.id,
+                                    order_id,
                                 )
-                            )
-                            # R6 : le watermark avance aussi sur les soutiens.
-                            if max_order_date is None or started > max_order_date:
-                                max_order_date = started
-                            logger.info(
-                                "Imported HelloAsso supporter for %s (order %s)",
-                                beneficiary.email,
-                                order_id,
-                            )
+                            else:
+                                started = item.order.date.date()
+                                db.session.add(
+                                    HelloAssoSupporter(
+                                        helloasso_item_id=item.id,
+                                        helloasso_order_id=order_id,
+                                        first_name=beneficiary.first_name,
+                                        last_name=beneficiary.last_name,
+                                        email=email.lower(),
+                                        amount=Decimal(item.amount) / 100,
+                                        order_date=started,
+                                        started_at=started,
+                                        expires_at=started
+                                        + timedelta(days=MEMBERSHIP_DURATION_DAYS),
+                                    )
+                                )
+                                # R6 : le watermark avance aussi sur les soutiens.
+                                if max_order_date is None or started > max_order_date:
+                                    max_order_date = started
+                                logger.info(
+                                    "Imported HelloAsso supporter for %s (order %s)",
+                                    email,
+                                    order_id,
+                                )
                 except Exception:
                     # Même garde que le chemin actif : un item malformé ne
                     # doit pas faire tomber tout le run (savepoint isolé).
@@ -553,61 +616,85 @@ def sync_helloasso_memberships(
                     )
                 continue
 
+            if item.order.id in skip_active_orders:
+                # R4 : commande multi-bénéficiaires non identifiables — aucun
+                # import partiel (warning déjà loggé au pré-calcul de page).
+                continue
+
             try:
                 with db.session.begin_nested():
+                    # R5 (hotfix 2026-12-10) : dédup PAR ITEM — une commande
+                    # peut porter plusieurs adhérents (constat prod Fait 2).
                     existing = db.session.execute(
-                        db.select(Membership).filter_by(helloasso_order_id=order_id)
+                        db.select(Membership).filter_by(helloasso_item_id=item.id)
                     ).scalar_one_or_none()
 
                     if not existing:
-                        email = (item.user.email if item.user else item.order.payer.email).lower()
-
-                        user = db.session.execute(
-                            db.select(User).filter_by(email=email)
-                        ).scalar_one_or_none()
-
-                        is_new_user = False
-                        if not user:
-                            first = (
-                                item.user.first_name if item.user else item.order.payer.first_name
+                        # R2 : email du bénéficiaire sinon celui du payeur ;
+                        # les deux absents → pas d'import (warning nommé, le
+                        # savepoint ne doit plus être l'unique garde).
+                        email = _resolve_item_email(item)
+                        if email is None:
+                            logger.warning(
+                                "HelloAsso : item %s (commande %s) sans email "
+                                "identifiable — non importé",
+                                item.id,
+                                order_id,
                             )
-                            last = item.user.last_name if item.user else item.order.payer.last_name
-                            # Spec §5 P2 : compte EN ATTENTE (is_active=False) —
-                            # le bureau qualifie (rôle, activation) ; notification
-                            # email en fin de run (_notify_bureau_new_members).
-                            user = User(
-                                email=email,
-                                first_name=first,
-                                last_name=last,
-                                role=UserRole.MEMBER,
-                                is_active=False,
-                            )
-                            user.set_password(_random_password())
-                            db.session.add(user)
-                            db.session.flush()  # populate user.id before the FK insert
-                            is_new_user = True
+                        else:
+                            email = email.lower()
 
-                        started = item.order.date.date()
-                        membership = Membership(
-                            user_id=user.id,
-                            source=MembershipSource.HELLOASSO,
-                            amount=Decimal(item.amount) / 100,
-                            started_at=started,
-                            expires_at=started + timedelta(days=MEMBERSHIP_DURATION_DAYS),
-                            helloasso_order_id=order_id,
-                            is_pending=False,
-                        )
-                        db.session.add(membership)
-                        created += 1
-                        if max_order_date is None or started > max_order_date:
-                            max_order_date = started
-                        if is_new_user:
-                            new_members.append((user, f"{first} {last}", email))
-                        logger.info(
-                            "Imported HelloAsso membership for %s (order %s)",
-                            email,
-                            order_id,
-                        )
+                            user = db.session.execute(
+                                db.select(User).filter_by(email=email)
+                            ).scalar_one_or_none()
+
+                            is_new_user = False
+                            if not user:
+                                first = (
+                                    item.user.first_name
+                                    if item.user
+                                    else item.order.payer.first_name
+                                )
+                                last = (
+                                    item.user.last_name if item.user else item.order.payer.last_name
+                                )
+                                # Spec §5 P2 : compte EN ATTENTE (is_active=False) —
+                                # le bureau qualifie (rôle, activation) ; notification
+                                # email en fin de run (_notify_bureau_new_members).
+                                user = User(
+                                    email=email,
+                                    first_name=first,
+                                    last_name=last,
+                                    role=UserRole.MEMBER,
+                                    is_active=False,
+                                )
+                                user.set_password(_random_password())
+                                db.session.add(user)
+                                db.session.flush()  # populate user.id before the FK insert
+                                is_new_user = True
+
+                            started = item.order.date.date()
+                            membership = Membership(
+                                user_id=user.id,
+                                source=MembershipSource.HELLOASSO,
+                                amount=Decimal(item.amount) / 100,
+                                started_at=started,
+                                expires_at=started + timedelta(days=MEMBERSHIP_DURATION_DAYS),
+                                helloasso_order_id=order_id,
+                                helloasso_item_id=item.id,
+                                is_pending=False,
+                            )
+                            db.session.add(membership)
+                            created += 1
+                            if max_order_date is None or started > max_order_date:
+                                max_order_date = started
+                            if is_new_user:
+                                new_members.append((user, f"{first} {last}", email))
+                            logger.info(
+                                "Imported HelloAsso membership for %s (order %s)",
+                                email,
+                                order_id,
+                            )
             except Exception:
                 # One malformed donor item (e.g. name/email too long for the
                 # columns) must not roll back the whole run: the savepoint
@@ -665,7 +752,7 @@ def _update_sync_watermark(max_order_date: date | None) -> None:
     ``max_order_date`` = date de commande MAX importée pendant le run
     (``None`` si aucun import → watermark inchangé). Le watermark ne recule
     jamais : un run avec fenêtre explicite plus ancienne ne doit pas le
-    ramener en arrière (les dédup par ``helloasso_order_id`` couvrent le
+    ramener en arrière (les dédup par ``helloasso_item_id`` couvrent le
     reste).
     """
     if max_order_date is None:

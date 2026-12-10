@@ -53,6 +53,7 @@ def _orders_page(
     order_id: int = 9001,
     order_date: str = ORDER_DATE,
     payer_email: str = "membre@exemple.fr",
+    item_id: int = 501,
 ) -> dict:
     """Une commande Adhésion/Processed, payeur inconnu du portail par défaut."""
     return {
@@ -62,7 +63,7 @@ def _orders_page(
                 "date": order_date,
                 "payer": {"email": payer_email, "firstName": "Marie", "lastName": "Patient"},
                 "items": [
-                    {"id": 501, "amount": 2000, "state": "Processed", "type": "Membership"},
+                    {"id": item_id, "amount": 2000, "state": "Processed", "type": "Membership"},
                 ],
             }
         ],
@@ -76,7 +77,11 @@ def _two_orders_page() -> dict:
         order_id=9001, order_date="2026-11-20T08:00:00+00:00", payer_email="a@exemple.fr"
     )
     second = _orders_page(
-        order_id=9002, order_date="2026-12-05T09:00:00+00:00", payer_email="b@exemple.fr"
+        order_id=9002,
+        order_date="2026-12-05T09:00:00+00:00",
+        payer_email="b@exemple.fr",
+        # Ids d'item DISTINCTS : uniques côté HelloAsso (dédup item_id, R5).
+        item_id=502,
     )
     page["data"].extend(second["data"])
     return page
@@ -441,7 +446,7 @@ class TestWatermarkPersistence:
         helloasso_token_api: None,
         helloasso_orders_api: HelloAssoOrdersStub,
     ) -> None:
-        """Commande déjà importée (dédup) → aucun import, watermark inchangé."""
+        """Item déjà importé (dédup ``helloasso_item_id``, hotfix R5) → 0 import."""
         with app.app_context():
             _db.session.add(
                 Membership(
@@ -451,6 +456,7 @@ class TestWatermarkPersistence:
                     started_at=date(2026, 12, 1),
                     expires_at=date(2027, 12, 1),
                     helloasso_order_id="9001",
+                    helloasso_item_id=501,  # item de la page par défaut (_orders_page)
                     is_pending=False,
                 )
             )
