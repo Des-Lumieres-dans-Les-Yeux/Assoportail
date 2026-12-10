@@ -20,8 +20,10 @@ from app.models.event import (
 )
 from app.models.helloasso import (
     HelloAssoCredentials,
+    HelloAssoPendingItem,
+    HelloAssoPendingReason,
+    HelloAssoPendingStatus,
     HelloAssoSettings,
-    HelloAssoSupporter,
     HelloAssoSyncState,
 )
 from app.models.machine import Machine, MachineInstallation, MaintenanceRecord
@@ -56,8 +58,10 @@ __all__ = [
     "EventVolunteer",
     "GmailToken",
     "HelloAssoCredentials",
+    "HelloAssoPendingItem",
+    "HelloAssoPendingReason",
+    "HelloAssoPendingStatus",
     "HelloAssoSettings",
-    "HelloAssoSupporter",
     "HelloAssoSyncState",
     "InboundEmail",
     "MailingCampaign",

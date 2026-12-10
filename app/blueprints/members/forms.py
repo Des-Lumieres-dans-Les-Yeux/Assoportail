@@ -15,9 +15,20 @@ from wtforms import (
 )
 from wtforms.validators import DataRequired, Email, Length, NumberRange, Optional, ValidationError
 
-from app.models.user import MEMBER_DEFAULT_PERMISSIONS, UserGender, UserPermission, UserRole
+from app.models.user import (
+    MEMBER_DEFAULT_PERMISSIONS,
+    USER_ROLE_LABELS,
+    UserGender,
+    UserPermission,
+    UserRole,
+)
 
-_ROLE_CHOICES = [(r.value, r.value.capitalize()) for r in UserRole]
+# Ordre et libellés français de la maquette 03 (spec 2026-12-10-rbac-soutiens R1).
+_ROLE_CHOICES = [
+    (UserRole.BUREAU.value, USER_ROLE_LABELS[UserRole.BUREAU]),
+    (UserRole.MEMBER.value, USER_ROLE_LABELS[UserRole.MEMBER]),
+    (UserRole.SOUTIEN.value, USER_ROLE_LABELS[UserRole.SOUTIEN]),
+]
 _GENDER_CHOICES = [
     (UserGender.NOT_SPECIFIED.value, "Non précisé"),
     (UserGender.MALE.value, "Homme"),

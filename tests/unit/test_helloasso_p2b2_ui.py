@@ -1,13 +1,16 @@
 """Unit tests — HelloAsso P2b-2 : UI portail (soutiens + réglages).
 
-Contrat : specs/2026-12-09-helloasso-p2b-soutiens.md §2 (R1 à R5) :
-  - R1 : ``/members/soutiens`` — liste des ``HelloAssoSupporter`` (order_date
-    décroissant), badge « Expiré » (bg-secondary) si expiré, montant au format
-    français (« 20,00 € », maquette validée par l'utilisateur) ;
-  - R2 : état vide (0 soutien) avec renvoi vers les réglages ;
+Contrat : specs/2026-12-09-helloasso-p2b-soutiens.md §2 (R1 à R5), section
+« Soutiens » REMPLACÉE par specs/2026-12-10-rbac-soutiens.md R4 (choix 4a) :
+  - R1 : ``/members/soutiens`` — liste des USERS à rôle ``soutien``
+    (ordre desc par création) + leur dernière adhésion ; badge compte
+    « Actif » / « En attente », badge « Expiré » (bg-secondary), montant au
+    format français (« 20,00 € », maquettes 01/02 validées) ;
+  - R2 : état vide (0 soutien) avec renvoi vers les réglages (maquette 02) ;
   - R3 : ``/members/helloasso/parametres`` GET+POST bureau uniquement —
     ``sync_enabled``, ``supporter_patterns`` (liste JSON), ``start_date``
     nullable, watermark en lecture seule ; AUCUN champ credential (décision 2-a) ;
+    + point d'entrée « Qualification HelloAsso » (RBAC R7) ;
   - R4 : bouton « Soutiens » sur la liste des membres ;
   - R5 : garde bureau identique aux autres routes bureau (``bureau_required``).
 
@@ -20,13 +23,14 @@ import json
 import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from types import SimpleNamespace
 
 from flask import Flask
 from flask.testing import FlaskClient
 
 from app.extensions import db as _db
-from app.models.helloasso import HelloAssoSettings, HelloAssoSupporter, HelloAssoSyncState
+from app.models.helloasso import HelloAssoSettings, HelloAssoSyncState
+from app.models.member import Membership, MembershipSource
+from app.models.user import User, UserRole
 from tests.conftest import UserInfo
 
 TODAY = date.today()
@@ -37,33 +41,48 @@ TODAY = date.today()
 # ---------------------------------------------------------------------------
 
 
-def _make_supporter(
+def _make_soutien(
     app: Flask,
     *,
-    item_id: int,
-    order_id: str,
+    email: str,
     first_name: str,
     last_name: str,
-    email: str,
-    amount: str,
-    order_date: date,
-    expires_at: date,
+    role: UserRole = UserRole.SOUTIEN,
+    is_active: bool = True,
+    created_at: datetime | None = None,
+    amount: str | None = None,
+    expires_at: date | None = None,
+    order_id: str | None = None,
 ) -> int:
+    """Insère un user (+ adhésion HelloAsso optionnelle) ; renvoie son id."""
     with app.app_context():
-        supporter = HelloAssoSupporter(
-            helloasso_item_id=item_id,
-            helloasso_order_id=order_id,
+        user = User(
+            email=email,
             first_name=first_name,
             last_name=last_name,
-            email=email,
-            amount=Decimal(amount),
-            order_date=order_date,
-            started_at=order_date,
-            expires_at=expires_at,
+            role=role,
+            is_active=is_active,
+            must_change_password=False,
         )
-        _db.session.add(supporter)
+        user.set_password("motdepasse123")
+        if created_at is not None:
+            user.created_at = created_at
+        _db.session.add(user)
+        _db.session.flush()
+        if amount is not None and expires_at is not None:
+            _db.session.add(
+                Membership(
+                    user_id=user.id,
+                    source=MembershipSource.HELLOASSO,
+                    amount=Decimal(amount),
+                    started_at=expires_at - timedelta(days=365),
+                    expires_at=expires_at,
+                    helloasso_order_id=order_id,
+                    is_pending=False,
+                )
+            )
         _db.session.commit()
-        return supporter.id
+        return user.id
 
 
 def _make_settings(
@@ -94,17 +113,22 @@ def _make_sync_state(app: Flask, last_order_date: date | None) -> None:
         _db.session.commit()
 
 
-def _get_settings(app: Flask) -> SimpleNamespace:
+def _get_settings(app: Flask) -> _SettingsSnapshot:
     with app.app_context():
         row = _db.session.get(HelloAssoSettings, 1)
         assert row is not None
         # Snapshot scalar — la session du test est fermée après le with.
-        return SimpleNamespace(
-            sync_enabled=row.sync_enabled,
-            supporter_patterns=row.supporter_patterns,
-            start_date=row.start_date,
-            updated_at=row.updated_at,
-        )
+        return _SettingsSnapshot(row)
+
+
+class _SettingsSnapshot:
+    """Copie des champs scalaires des réglages (session de test fermée)."""
+
+    def __init__(self, row: HelloAssoSettings) -> None:
+        self.sync_enabled = row.sync_enabled
+        self.supporter_patterns = row.supporter_patterns
+        self.start_date = row.start_date
+        self.updated_at = row.updated_at
 
 
 def _input_tag(body: str, element_id: str) -> str:
@@ -136,35 +160,32 @@ class TestSoutiensAccess:
 
 
 # ---------------------------------------------------------------------------
-# R1 — Liste des soutiens
+# R1 (RBAC 4a) — Liste des users à rôle soutien
 # ---------------------------------------------------------------------------
 
 
 class TestSoutiensList:
-    def test_lists_supporters(
-        self, app: Flask, bureau_client: FlaskClient, bureau_user: UserInfo
+    def test_lists_soutien_users_with_membership(
+        self, app: Flask, bureau_client: FlaskClient
     ) -> None:
-        _make_supporter(
+        """Maquette 01 : nom, email (mailto), montant FR, n° commande, date."""
+        _make_soutien(
             app,
-            item_id=501,
-            order_id="9001",
+            email="sophie.renaud@exemple.fr",
             first_name="Sophie",
             last_name="Renaud",
-            email="sophie.renaud@exemple.fr",
             amount="20.00",
-            order_date=date(2026, 12, 1),
             expires_at=date(2027, 12, 1),
+            order_id="9001",
         )
-        _make_supporter(
+        _make_soutien(
             app,
-            item_id=502,
-            order_id="8974",
+            email="karim.benali@exemple.fr",
             first_name="Karim",
             last_name="Benali",
-            email="karim.benali@exemple.fr",
             amount="15.00",
-            order_date=date(2026, 11, 28),
             expires_at=date(2027, 11, 28),
+            order_id="8974",
         )
         body = bureau_client.get("/members/soutiens").data.decode()
         assert "Sophie Renaud" in body
@@ -175,78 +196,86 @@ class TestSoutiensList:
         assert "15,00 €" in body
         assert "9001" in body
         assert "8974" in body
-        assert "01/12/2026" in body  # date de commande au format français
+        assert "01/12/2027" in body  # validité au format français
 
-    def test_ordered_by_order_date_desc(self, app: Flask, bureau_client: FlaskClient) -> None:
-        _make_supporter(
+    def test_only_soutien_role_listed(
+        self, app: Flask, bureau_client: FlaskClient, member_user: UserInfo
+    ) -> None:
+        """Seuls les users ``role=soutien`` apparaissent (spec §3 point 6)."""
+        _make_soutien(app, email="soutien.seul@exemple.fr", first_name="Sam", last_name="Soutin")
+        body = bureau_client.get("/members/soutiens").data.decode()
+        assert "Sam Soutin" in body
+        # Les autres rôles (fixture membre + bureau) ne sont pas listés.
+        assert "Alice Dupont" not in body
+        assert "Bob Martin" not in body
+
+    def test_ordered_by_creation_desc(self, app: Flask, bureau_client: FlaskClient) -> None:
+        """Spec R4 : ordre desc par création du compte."""
+        _make_soutien(
             app,
-            item_id=511,
-            order_id="8104",
-            first_name="Claire",
-            last_name="Voisin",
-            email="claire.voisin@exemple.fr",
-            amount="10.00",
-            order_date=date(2025, 10, 1),
-            expires_at=TODAY - timedelta(days=1),
+            email="ancien@exemple.fr",
+            first_name="Ancien",
+            last_name="Compte",
+            created_at=datetime(2026, 11, 1, tzinfo=UTC),
         )
-        _make_supporter(
+        _make_soutien(
             app,
-            item_id=512,
-            order_id="9001",
-            first_name="Sophie",
-            last_name="Renaud",
-            email="sophie.renaud@exemple.fr",
-            amount="20.00",
-            order_date=date(2026, 12, 1),
-            expires_at=date(2027, 12, 1),
+            email="recent@exemple.fr",
+            first_name="Récent",
+            last_name="Compte",
+            created_at=datetime(2026, 12, 1, tzinfo=UTC),
         )
         body = bureau_client.get("/members/soutiens").data.decode()
-        assert body.index("Sophie Renaud") < body.index("Claire Voisin")
+        assert body.index("Récent Compte") < body.index("Ancien Compte")
 
-    def test_expired_badge(self, app: Flask, bureau_client: FlaskClient) -> None:
-        _make_supporter(
+    def test_account_status_badges(self, app: Flask, bureau_client: FlaskClient) -> None:
+        """Maquette 01 : badge « Actif » (bg-success) / « En attente » (warning)."""
+        _make_soutien(app, email="actif@exemple.fr", first_name="Sacha", last_name="Actif")
+        _make_soutien(
             app,
-            item_id=521,
-            order_id="8104",
-            first_name="Claire",
-            last_name="Voisin",
-            email="claire.voisin@exemple.fr",
-            amount="10.00",
-            order_date=date(2025, 10, 1),
-            expires_at=TODAY - timedelta(days=1),
-        )
-        _make_supporter(
-            app,
-            item_id=522,
-            order_id="9001",
-            first_name="Sophie",
-            last_name="Renaud",
-            email="sophie.renaud@exemple.fr",
-            amount="20.00",
-            order_date=date(2026, 12, 1),
-            expires_at=TODAY + timedelta(days=365),
+            email="attente@exemple.fr",
+            first_name="Karim",
+            last_name="Benali",
+            is_active=False,
         )
         body = bureau_client.get("/members/soutiens").data.decode()
-        assert body.count("Expiré") == 1  # seul le soutien expiré est badgé
+        assert "Actif" in body
+        assert "bg-success" in body
+        assert "En attente" in body
+        assert "bg-warning" in body
+
+    def test_expired_membership_badge(self, app: Flask, bureau_client: FlaskClient) -> None:
+        """Adhésion expirée → badge « Expiré » (bg-secondary), maquette 01."""
+        _make_soutien(
+            app,
+            email="expire@exemple.fr",
+            first_name="Claire",
+            last_name="Voisin",
+            amount="10.00",
+            expires_at=TODAY - timedelta(days=1),
+        )
+        body = bureau_client.get("/members/soutiens").data.decode()
+        assert body.count("Expiré") == 1
         assert "bg-secondary" in body
 
-    def test_empty_state(self, bureau_client: FlaskClient) -> None:
+    def test_soutien_without_membership_renders(
+        self, app: Flask, bureau_client: FlaskClient
+    ) -> None:
+        """Compte soutien sans adhésion (cas limite) → ligne rendue, pas de crash."""
+        _make_soutien(app, email="sans@exemple.fr", first_name="Sans", last_name="Adhesion")
         body = bureau_client.get("/members/soutiens").data.decode()
-        assert "Aucun soutien importé pour l'instant" in body
+        assert "Sans Adhesion" in body
+
+    def test_empty_state(self, bureau_client: FlaskClient) -> None:
+        """Maquette 02 : état vide + renvoi vers les réglages."""
+        body = bureau_client.get("/members/soutiens").data.decode()
+        assert "Aucun membre soutien pour l'instant" in body
         assert "Vérifier les motifs dans les réglages" in body
         assert "/members/helloasso/parametres" in body
 
     def test_header_and_footer(self, app: Flask, bureau_client: FlaskClient) -> None:
-        _make_supporter(
-            app,
-            item_id=531,
-            order_id="9001",
-            first_name="Sophie",
-            last_name="Renaud",
-            email="sophie.renaud@exemple.fr",
-            amount="20.00",
-            order_date=date(2026, 12, 1),
-            expires_at=date(2027, 12, 1),
+        _make_soutien(
+            app, email="sophie.renaud@exemple.fr", first_name="Sophie", last_name="Renaud"
         )
         _make_sync_state(app, date(2026, 12, 1))
         body = bureau_client.get("/members/soutiens").data.decode()
@@ -261,16 +290,8 @@ class TestSoutiensList:
         self, app: Flask, bureau_client: FlaskClient
     ) -> None:
         """Soutiens seedés mais aucune ligne sync_state → ligne synchro sans date."""
-        _make_supporter(
-            app,
-            item_id=541,
-            order_id="9001",
-            first_name="Sophie",
-            last_name="Renaud",
-            email="sophie.renaud@exemple.fr",
-            amount="20.00",
-            order_date=date(2026, 12, 1),
-            expires_at=date(2027, 12, 1),
+        _make_soutien(
+            app, email="sophie.renaud@exemple.fr", first_name="Sophie", last_name="Renaud"
         )
         body = bureau_client.get("/members/soutiens").data.decode()
         assert "toutes les 30 minutes" in body
@@ -325,6 +346,9 @@ class TestSettingsGet:
         assert "ne recule jamais" in body
         # R4 — bouton retour (maquette 03).
         assert "Retour aux soutiens" in body
+        # RBAC R7 — point d'entrée vers le panel de qualification.
+        assert "Qualification HelloAsso" in body
+        assert 'href="/members/helloasso/qualification"' in body
 
     def test_no_credential_fields(self, bureau_client: FlaskClient) -> None:
         """Décision 2-a : aucun champ de saisie credential dans l'UI."""

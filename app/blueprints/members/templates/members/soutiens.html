@@ -4,7 +4,7 @@
 
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-  <h1 class="h3 mb-0">Soutiens <small class="text-muted fw-normal">({{ supporters | length }})</small></h1>
+  <h1 class="h3 mb-0">Soutiens <small class="text-muted fw-normal">({{ soutiens | length }})</small></h1>
   <div class="d-flex gap-2 align-items-center flex-wrap">
     <a href="{{ url_for('members.helloasso_settings') }}" class="btn btn-outline-secondary btn-sm">
       <i class="bi bi-gear me-1" aria-hidden="true"></i>Réglages HelloAsso
@@ -15,10 +15,11 @@
   </div>
 </div>
 
-{% if supporters %}
+{% if soutiens %}
 <p class="text-muted mb-3">
-  Membres de soutien importés de HelloAsso — ils n'ont pas de compte portail.
-  Le tri actif&nbsp;/&nbsp;soutien suit les motifs saisis dans les réglages HelloAsso.
+  Membres de soutien — compte portail à accès restreint : tableau de bord et leur
+  propre adhésion. Le tri actif&nbsp;/&nbsp;soutien suit les motifs saisis dans les
+  réglages HelloAsso ; les comptes en attente sont validés par le bureau.
 </p>
 
 {# Client-side search #}
@@ -35,25 +36,43 @@
       <tr>
         <th scope="col" data-sort>Nom</th>
         <th scope="col" data-sort>Email</th>
-        <th scope="col" data-sort>Montant</th>
-        <th scope="col" data-sort>Commande le</th>
+        <th scope="col" data-sort>Compte</th>
         <th scope="col" data-sort>Valide jusqu'au</th>
+        <th scope="col" data-sort>Montant</th>
         <th scope="col">N° commande</th>
       </tr>
     </thead>
     <tbody>
-    {% for supporter in supporters %}
+    {% for soutien in soutiens %}
+    {% set membership = latest_membership.get(soutien.id) %}
     <tr>
-      <td class="fw-semibold">{{ supporter.first_name }} {{ supporter.last_name }}</td>
+      <td class="fw-semibold">{{ soutien.full_name }}</td>
       <td>
-        <a href="mailto:{{ supporter.email }}" class="text-decoration-none">{{ supporter.email }}</a>
+        <a href="mailto:{{ soutien.email }}" class="text-decoration-none">{{ soutien.email }}</a>
       </td>
-      <td data-sort-value="{{ supporter.amount }}">{{ "%.2f"|format(supporter.amount)|replace(".", ",") }} €</td>
-      <td data-sort-value="{{ supporter.order_date.isoformat() }}">{{ supporter.order_date.strftime('%d/%m/%Y') }}</td>
-      <td data-sort-value="{{ supporter.expires_at.isoformat() }}">
-        {{ supporter.expires_at.strftime('%d/%m/%Y') }}{% if supporter.expires_at < today %}<br><span class="badge bg-secondary">Expiré</span>{% endif %}
+      <td>
+        {% if soutien.is_active %}
+        <span class="badge bg-success">Actif</span>
+        {% else %}
+        <span class="badge bg-warning text-dark">En attente</span>
+        {% endif %}
       </td>
-      <td class="text-muted">{{ supporter.helloasso_order_id }}</td>
+      <td>
+        {% if membership %}
+        <span data-sort-value="{{ membership.expires_at.isoformat() }}">{{ membership.expires_at.strftime('%d/%m/%Y') }}</span>
+        {% if membership.expires_at < today %}<br><span class="badge bg-secondary">Expiré</span>{% endif %}
+        {% else %}
+        <span class="text-muted">—</span>
+        {% endif %}
+      </td>
+      <td>
+        {% if membership %}
+        <span data-sort-value="{{ membership.amount }}">{{ "%.2f"|format(membership.amount)|replace(".", ",") }} €</span>
+        {% else %}
+        <span class="text-muted">—</span>
+        {% endif %}
+      </td>
+      <td class="text-muted">{{ membership.helloasso_order_id if membership and membership.helloasso_order_id else "—" }}</td>
     </tr>
     {% endfor %}
     </tbody>
@@ -67,10 +86,11 @@
 <div class="card mx-auto mt-4" style="max-width: 34rem;">
   <div class="card-body text-center p-4">
     <i class="bi bi-people text-muted" style="font-size: 2.5rem;" aria-hidden="true"></i>
-    <h2 class="h5 mt-3 mb-2">Aucun soutien importé pour l'instant</h2>
+    <h2 class="h5 mt-3 mb-2">Aucun membre soutien pour l'instant</h2>
     <p class="text-muted mb-3">
       Les adhésions HelloAsso dont le nom contient l'un de vos motifs «&nbsp;soutien&nbsp;»
-      apparaîtront ici dès la prochaine synchronisation (toutes les 30 minutes).
+      apparaîtront ici — avec un compte portail à accès restreint — dès la prochaine
+      synchronisation (toutes les 30 minutes).
     </p>
     <a href="{{ url_for('members.helloasso_settings') }}" class="btn btn-primary btn-sm">
       <i class="bi bi-gear me-1" aria-hidden="true"></i>Vérifier les motifs dans les réglages

@@ -9,18 +9,29 @@ Spec §5 P2 (MD-2) : ``helloasso_sync_state`` — watermark anti-backfill
 (dernière date de commande importée), ligne unique mis à jour après chaque
 run ayant importé au moins une adhésion.
 
-Spec 2026-12-09-helloasso-p2b-soutiens §1 : ``helloasso_supporters``
-(membres de soutien importés SANS compte portail, MD-A) et
-``helloasso_settings`` (réglages métier portail, ligne unique id=1 —
-décision 2-a : le portail prime sur le ``.env`` pour les règles métier).
+Spec 2026-12-10-rbac-soutiens : ``helloasso_settings`` (réglages métier
+portail, ligne unique id=1 — décision 2-a) et ``helloasso_pending_items``
+(R7 — items de synchro non importés, persistés pour qualification bureau).
+L'ancienne table ``helloasso_supporters`` (« soutien sans compte », P2b-1)
+est remplacée par le chemin unique R3 et supprimée (migration 0052).
 """
 
 from __future__ import annotations
 
+import enum
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, Numeric, String, Text
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Enum,
+    Integer,
+    Numeric,
+    String,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.extensions import db
@@ -81,46 +92,83 @@ class HelloAssoSyncState(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : me
         return f"<HelloAssoSyncState last_order_date={self.last_order_date}>"
 
 
-class HelloAssoSupporter(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
-    """Membre de soutien importé de HelloAsso — SANS compte portail (spec P2b-1).
+class HelloAssoPendingReason(enum.StrEnum):
+    """Why a sync item was NOT imported (spec 2026-12-10-rbac-soutiens R7)."""
 
-    L'adhésion 2027 propose deux formules : membre actif (compte portail,
-    table ``memberships``) ou membre de soutien (cette table dédiée — MD-A :
-    pas de FK nullable vers ``users``). Dédup par ``helloasso_item_id``
-    (unique par item côté HelloAsso, MD-E) ; plusieurs items soutien peuvent
-    partager une commande (``helloasso_order_id`` indexé, PAS unique).
+    AMBIGUOUS_ORDER = "ambiguous_order"
+    MALFORMED = "malformed"
+
+
+class HelloAssoPendingStatus(enum.StrEnum):
+    """Lifecycle of a persisted pending item — qualified/dismissed rows are
+    never deleted (audit trail, spec R7)."""
+
+    PENDING = "pending"
+    QUALIFIED = "qualified"
+    DISMISSED = "dismissed"
+
+
+class HelloAssoPendingItem(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
+    """Item de synchro HelloAsso NON importé, persisté pour qualification R7.
+
+    Deux raisons d'être skippé (``HelloAssoPendingReason``) : commande à
+    plusieurs bénéficiaires sans email distinguable (``ambiguous_order``) ou
+    item sans email identifiable / malformé (``malformed``). Le bureau
+    qualifie chaque ligne via le panel « Qualification HelloAsso » :
+    assignation à un compte existant ou création d'un nouveau membre.
+    Dédup par ``helloasso_item_id`` (unique — même clé que ``Membership``) ;
+    ``status`` ∈ pending → qualified|dismissed (jamais de suppression).
 
     Attributes:
         id: Primary key.
         helloasso_item_id: Id de l'item API HelloAsso — clé de dédup (unique).
-        helloasso_order_id: Commande parente (indexée, non unique).
-        first_name / last_name / email: Bénéficiaire (``item.user`` sinon le
-            payeur — même règle que le chemin actif).
+        helloasso_order_id: Commande parente (informative, indexée).
+        first_name / last_name: Bénéficiaire d'après ``item.user`` (nullable :
+            item sans utilisateur identifiable).
         amount: Montant en EUR (même type que ``Membership.amount``).
         order_date: Date de commande HelloAsso.
-        started_at: Début de validité = date de commande.
-        expires_at: Fin de validité = order_date + 365 j (règle Membership).
-        created_at: Horodatage d'import (UTC).
+        item_name: Libellé du produit (sert au rôle suggéré à la qualification).
+        reason: Pourquoi l'item n'a pas été importé automatiquement.
+        status: Cycle de vie — pending → qualified|dismissed.
+        created_at: Horodatage de la persistance (UTC).
     """
 
-    __tablename__ = "helloasso_supporters"
+    __tablename__ = "helloasso_pending_items"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     helloasso_item_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
     helloasso_order_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
-    first_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    last_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    first_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    last_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     order_date: Mapped[date] = mapped_column(Date, nullable=False)
-    started_at: Mapped[date] = mapped_column(Date, nullable=False)
-    expires_at: Mapped[date] = mapped_column(Date, nullable=False)
+    item_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[HelloAssoPendingReason] = mapped_column(
+        Enum(
+            HelloAssoPendingReason,
+            name="helloasso_pending_reason",
+            values_callable=lambda obj: [e.value for e in obj],
+        ),
+        nullable=False,
+    )
+    status: Mapped[HelloAssoPendingStatus] = mapped_column(
+        Enum(
+            HelloAssoPendingStatus,
+            name="helloasso_pending_status",
+            values_callable=lambda obj: [e.value for e in obj],
+        ),
+        nullable=False,
+        default=HelloAssoPendingStatus.PENDING,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     def __repr__(self) -> str:
-        return f"<HelloAssoSupporter item={self.helloasso_item_id} order={self.helloasso_order_id}>"
+        return (
+            f"<HelloAssoPendingItem item={self.helloasso_item_id} "
+            f"order={self.helloasso_order_id} status={self.status.value}>"
+        )
 
 
 class HelloAssoSettings(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA

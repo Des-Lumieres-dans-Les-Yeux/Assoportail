@@ -80,7 +80,18 @@
     {{ form.address(class="form-control", id=form.address.id, autocomplete="street-address") }}
   </div>
 
-  <div id="permissions-section" class="card mb-3 {% if form.role.data == 'bureau' %}d-none{% endif %}" data-member-excluded='{{ member_excluded | tojson }}'>
+  {# RBAC 2026-12-10 R2 (maquette 03) : rôle soutien → la carte des permissions
+     est remplacée par une note explicative ; les permissions sont forcées
+     vides côté serveur à la soumission. #}
+  <div id="soutien-note" class="alert alert-info d-flex gap-2 align-items-start {% if form.role.data != 'soutien' %}d-none{% endif %}" role="note">
+    <i class="bi bi-info-circle flex-shrink-0 mt-1" aria-hidden="true"></i>
+    <span>
+      Le rôle «&nbsp;Membre soutien&nbsp;» donne accès au tableau de bord et à sa propre
+      adhésion — aucune permission à cocher.
+    </span>
+  </div>
+
+  <div id="permissions-section" class="card mb-3 {% if form.role.data in ('bureau', 'soutien') %}d-none{% endif %}" data-member-excluded='{{ member_excluded | tojson }}'>
     <div class="card-header py-2">
       <h2 class="h6 mb-0">{{ form.permissions.label.text }}</h2>
     </div>

@@ -1,21 +1,27 @@
 """Unit tests — Hotfix synchro HelloAsso (2026-12-10) : email optionnel + dédup item.
 
-Contrat : specs/2026-12-10-helloasso-hotfix-sync.md (R1 à R5) :
+Contrat : specs/2026-12-10-helloasso-hotfix-sync.md (R1 à R5), remis à jour
+par specs/2026-12-10-rbac-soutiens.md R3 (chemin UNIQUE — la branche
+« soutien sans compte » ``helloasso_supporters`` est remplacée : tout item
+Membership/Processed monte un compte + une Membership, rôle déduit des
+motifs) :
   - R1 : ``HelloAssoItemUser.email`` / ``HelloAssoPayer.email`` optionnels
     (HelloAsso v5 ne renvoie pas l'email du bénéficiaire sur l'endpoint
     orders — constat prod 2026-12-10) ;
   - R2 : résolution d'email bénéficiaire → payeur ; les deux absents → item
     non importé + warning explicite (ids commande + item), le run continue ;
-  - R3 : chemin soutien — noms du bénéficiaire inchangés, email R2,
-    ``HelloAssoSupporter.email`` reste NOT NULL → skip + warning si None ;
-  - R4 : commande à ≥ 2 items chemin actif dont au moins un sans
-    ``user.email`` → skip ENTIER de la commande côté actif + warning ;
-  - R5 : dédup chemin actif par ``helloasso_item_id`` (et non plus par
-    commande), renseigné à la création.
+  - R3 (RBAC 2026-12-10) : soutien SANS email identifiable → item non
+    importé (warning) et persisté pour qualification bureau (R7 RBAC —
+    couvert dans ``test_rbac_soutien_sync.py``) ; le run continue ;
+  - R4 : commande à ≥ 2 items adhérents (actifs ET soutien — chemin unique)
+    dont au moins un sans ``user.email`` → skip ENTIER de la commande +
+    warning ;
+  - R5 : dédup par ``helloasso_item_id`` (et non plus par commande),
+    renseigné à la création.
 
 Données FICTIVES uniquement (repo open source — aucun id/nom/email réel de
 prod dans les fixtures). httpx mocké À LA FRONTIÈRE HTTP (même pattern que
-``tests/unit/test_helloasso_supporters.py``) — **aucun appel réseau**.
+``tests/unit/test_rbac_soutien_sync.py``) — **aucun appel réseau**.
 """
 
 from __future__ import annotations
@@ -29,7 +35,7 @@ import pytest
 from flask import Flask
 
 from app.extensions import db as _db
-from app.models.helloasso import HelloAssoSettings, HelloAssoSupporter
+from app.models.helloasso import HelloAssoPendingItem, HelloAssoPendingReason, HelloAssoSettings
 from app.models.member import Membership
 from app.models.user import User, UserRole
 from app.services.helloasso import (
@@ -183,10 +189,10 @@ def _memberships(app: Flask) -> list[Membership]:
         return list(_db.session.scalars(_db.select(Membership)))
 
 
-def _supporters(app: Flask) -> list[HelloAssoSupporter]:
-    """Toutes les lignes ``helloasso_supporters``."""
+def _pending(app: Flask) -> list[HelloAssoPendingItem]:
+    """Toutes les lignes ``helloasso_pending_items`` (R7 RBAC)."""
     with app.app_context():
-        return list(_db.session.scalars(_db.select(HelloAssoSupporter)))
+        return list(_db.session.scalars(_db.select(HelloAssoPendingItem)))
 
 
 def _count(app: Flask, model: type) -> int:
@@ -311,8 +317,9 @@ class TestEmailResolution:
         helloasso_orders_api: HelloAssoOrdersStub,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """R3 : soutien sans email identifiable → skip + warning (colonne
-        ``helloasso_supporters.email`` NOT NULL), le run continue."""
+        """R3 (RBAC 2026-12-10 — chemin unique) : soutien sans email
+        identifiable → non importé (warning nommé) et persisté pour
+        qualification bureau (R7) ; le run continue sur la commande suivante."""
         _seed_settings(app, supporter_patterns='["soutien"]')
         helloasso_orders_api.page = _page(
             _order(
@@ -334,11 +341,13 @@ class TestEmailResolution:
         with caplog.at_level(logging.WARNING, logger="app.services.helloasso"):
             created = _run_sync(app)
 
-        assert created == 0
-        supporters = _supporters(app)
-        assert len(supporters) == 1
-        assert supporters[0].helloasso_item_id == 7202  # le run continue
+        # Le run continue : le second item (email payeur) monte un compte.
+        assert created == 1
         assert any("9101" in m and "7201" in m for m in _warnings(caplog))
+        # R7 : l'item skippé est persisté pour le panel de qualification.
+        (pending,) = _pending(app)
+        assert pending.helloasso_item_id == 7201
+        assert pending.reason == HelloAssoPendingReason.MALFORMED
 
 
 # ---------------------------------------------------------------------------
@@ -347,7 +356,11 @@ class TestEmailResolution:
 
 
 class TestMultiBeneficiaryGuard:
-    """≥ 2 items actif sans ``user.email`` distinguable → commande entière skippee."""
+    """≥ 2 items adhérents sans ``user.email`` distinguable → commande entière skippee.
+
+    RBAC 2026-12-10 R3 : la garde couvre TOUT les items Membership/Processed
+    de la commande (actifs ET soutien — chemin unique).
+    """
 
     def test_two_active_items_without_user_emails_skip_whole_order(
         self,
@@ -440,12 +453,13 @@ class TestItemIdDedup:
 
 
 # ---------------------------------------------------------------------------
-# R3 — chemin soutien : email du payeur en repli, noms du bénéficiaire
+# R3 (RBAC 2026-12-10) — soutien : email du payeur en repli, chemin unique
 # ---------------------------------------------------------------------------
 
 
 class TestSupporterEmailFallback:
-    """Soutien sans ``user.email`` → email du payeur + noms du bénéficiaire."""
+    """Soutien sans ``user.email`` → compte au nom du BÉNÉFICIAIRE avec
+    l'email du payeur, rôle soutien (chemin unique — RBAC R3)."""
 
     def test_supporter_without_user_email_uses_payer_email(
         self,
@@ -453,8 +467,8 @@ class TestSupporterEmailFallback:
         helloasso_token_api: None,
         helloasso_orders_api: HelloAssoOrdersStub,
     ) -> None:
-        """Import dans ``helloasso_supporters`` avec l'email du payeur (R2),
-        les noms du bénéficiaire (R3), et AUCUN compte portail."""
+        """Compte + Membership créés (rôle soutien), email du payeur (R2),
+        noms du bénéficiaire (R3 hotfix) — plus de table dédiée."""
         _seed_settings(app, supporter_patterns='["soutien"]')
         helloasso_orders_api.page = _page(
             _order(
@@ -470,11 +484,13 @@ class TestSupporterEmailFallback:
 
         created = _run_sync(app)
 
-        assert created == 0  # le soutien ne crée pas d'adhésion
-        (supporter,) = _supporters(app)
-        assert supporter.helloasso_item_id == 7201
-        assert supporter.email == "payeur.soutien@exemple.fr"
-        assert supporter.first_name == "Sacha"
-        assert supporter.last_name == "Soutien"
-        assert _count(app, User) == 0
-        assert _count(app, Membership) == 0
+        assert created == 1  # chemin unique : le soutien monte une adhésion
+        user = _query_user(app, "payeur.soutien@exemple.fr")
+        assert user is not None
+        assert user.role == UserRole.SOUTIEN
+        assert user.is_active is False
+        assert user.first_name == "Sacha"  # noms du bénéficiaire (item.user)
+        assert user.last_name == "Soutien"
+        (membership,) = _memberships(app)
+        assert membership.helloasso_item_id == 7201
+        assert membership.user_id == user.id
