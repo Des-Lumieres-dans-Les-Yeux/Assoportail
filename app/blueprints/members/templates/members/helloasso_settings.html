@@ -63,6 +63,20 @@
         </div>
       </div>
 
+      <hr class="my-4">
+
+      <div class="mb-4">
+        <label for="renewal-url" class="form-label fw-semibold">
+          Lien de renouvellement (campagne HelloAsso)
+        </label>
+        {{ form.renewal_url(class="form-control", id="renewal-url", type="url", placeholder="https://www.helloasso.com/...") }}
+        <div class="form-text">
+          Si renseigné, le bouton «&nbsp;Renouveler mon adhésion&nbsp;» s'affiche sur la page
+          profil des membres et le lien est ajouté aux emails de rappel J-30 / J-7.
+          Laissez vide pour masquer.
+        </div>
+      </div>
+
       <div class="alert alert-light border d-flex align-items-center mb-4" role="status">
         <i class="bi bi-info-circle me-2 text-secondary" aria-hidden="true"></i>
         <div>

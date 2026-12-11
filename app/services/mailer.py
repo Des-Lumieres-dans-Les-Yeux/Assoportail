@@ -60,15 +60,25 @@ def send_membership_expiry_email(
     expires_at: date,
     days_remaining: int,
     portal_url: str,
+    renewal_url: str | None = None,
 ) -> None:
-    """Remind a member that their membership is about to expire."""
+    """Remind a member that their membership is about to expire.
+
+    Spec 2026-12-11-helloasso-p5 MD-4 : ``renewal_url`` renseigné → une ligne
+    « Renouveler directement sur HelloAsso » est ajoutée après le paragraphe
+    portail ; sinon le corps est strictement identique à l'existant.
+    """
     subject = f"Votre adhésion expire dans {days_remaining} jour{'s' if days_remaining > 1 else ''}"
+    helloasso_line = (
+        f"Renouveler directement sur HelloAsso :\n{renewal_url}\n\n" if renewal_url else ""
+    )
     body = (
         f"Bonjour {full_name},\n\n"
         f"Votre adhésion à l'association arrive à expiration "
         f"le {expires_at.strftime('%d/%m/%Y')} "
         f"(dans {days_remaining} jour{'s' if days_remaining > 1 else ''}).\n\n"
         f"Pour renouveler votre adhésion, rendez-vous sur le portail :\n{portal_url}\n\n"
+        f"{helloasso_line}"
         f"Cordialement,\n"
         f"L'équipe Assoportail"
     )

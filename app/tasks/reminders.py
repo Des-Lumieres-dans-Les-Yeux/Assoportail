@@ -20,12 +20,15 @@ def check_membership_expiry() -> None:
     from flask import url_for
 
     from app.extensions import db
+    from app.models.helloasso import HelloAssoSettings
     from app.models.member import Membership
     from app.models.user import User
     from app.services.mailer import send_membership_expiry_email
 
     today = date.today()
     thresholds = [30, 7]
+    # Spec P5 MD-4 : URL de renouvellement lue UNE FOIS par run (réglages bureau).
+    renewal_url = HelloAssoSettings.get().renewal_url
 
     for days in thresholds:
         target_date = today + timedelta(days=days)
@@ -52,6 +55,7 @@ def check_membership_expiry() -> None:
                     expires_at=membership.expires_at,
                     days_remaining=days,
                     portal_url=portal_url,
+                    renewal_url=renewal_url,
                 )
                 logger.info(
                     "Membership expiry reminder sent to %s (expires %s, %d days)",

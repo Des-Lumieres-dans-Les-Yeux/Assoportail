@@ -187,6 +187,8 @@ class HelloAssoSettings(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : met
             = tout actif (comportement P2 préservé).
         start_date: Date de départ du premier run — prime sur le flag env
             ``HELLOASSO_SYNC_FROM`` (R7) ; None → repli sur l'env.
+        renewal_url: URL de la campagne d'adhésion HelloAsso (spec P5 —
+            pointage) ; None/vide → bouton profil et ligne d'email masqués.
         updated_at: When the settings were last changed.
     """
 
@@ -196,6 +198,7 @@ class HelloAssoSettings(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : met
     sync_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     supporter_patterns: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    renewal_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )

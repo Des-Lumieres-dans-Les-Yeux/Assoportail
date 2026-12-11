@@ -122,7 +122,16 @@
 </section>
 
 <section aria-labelledby="memberships-heading">
+  {% if renewal_url %}
+  <div class="d-flex justify-content-between align-items-center mb-2" style="max-width: 30rem;">
+    <h2 class="h5 mb-0" id="memberships-heading">Mes cotisations</h2>
+    <a href="{{ renewal_url }}" target="_blank" rel="noopener" class="btn btn-outline-primary btn-sm">
+      <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Renouveler mon adhésion
+    </a>
+  </div>
+  {% else %}
   <h2 class="h5" id="memberships-heading">Mes cotisations</h2>
+  {% endif %}
   {% if memberships %}
   <ul class="list-group list-group-flush border rounded" style="max-width: 30rem;"
       aria-label="Historique de mes cotisations">

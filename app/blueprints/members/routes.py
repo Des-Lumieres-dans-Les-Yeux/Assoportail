@@ -1112,6 +1112,8 @@ def helloasso_settings():
         settings.supporter_patterns = json.dumps(patterns, ensure_ascii=False)
         settings.sync_enabled = bool(form.sync_enabled.data)
         settings.start_date = form.start_date.data
+        # Chaîne vide → NULL (spec P5 MD-2) : bouton profil et ligne email masqués.
+        settings.renewal_url = (form.renewal_url.data or "").strip() or None
         settings.updated_at = datetime.now(UTC)
         db.session.commit()
         flash("Réglages HelloAsso enregistrés.", "success")
@@ -1134,6 +1136,7 @@ def helloasso_settings():
         "\n".join(stored_patterns) if isinstance(stored_patterns, list) else ""
     )
     form.start_date.data = settings.start_date
+    form.renewal_url.data = settings.renewal_url
 
     return render_template("members/helloasso_settings.html", form=form, watermark=watermark)
 
@@ -1210,6 +1213,8 @@ def profile():
         memberships=memberships,
         participations=participations,
         total_hours=total_hours,
+        # Spec P5 MD-3 : bouton « Renouveler mon adhésion » si l'URL est renseignée.
+        renewal_url=HelloAssoSettings.get().renewal_url,
     )
 
 

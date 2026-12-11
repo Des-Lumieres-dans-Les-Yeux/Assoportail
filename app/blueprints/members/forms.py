@@ -1,6 +1,7 @@
 """WTForms form definitions for member management."""
 
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 
 from flask_wtf import FlaskForm
 from wtforms import (
@@ -195,6 +196,17 @@ class HelloAssoMembershipForm(FlaskForm):
             raise ValidationError("La date d'expiration doit être postérieure à la date de début.")
 
 
+def _http_url(form, field):
+    """Garde anti-XSS http(s) — même motif que le lien billetterie tombola (P4).
+
+    L'URL stockée devient un ``href`` cliquable (profil) et un lien d'email :
+    un schéma exotique (``javascript:…``) ne doit jamais être persisté.
+    """
+    raw = (field.data or "").strip()
+    if raw and urlsplit(raw).scheme not in ("http", "https"):
+        raise ValidationError("Le lien de renouvellement doit être une URL http(s).")
+
+
 class HelloAssoSettingsForm(FlaskForm):
     """Form for the HelloAsso business settings (bureau only, spec P2b-2 R3).
 
@@ -208,6 +220,10 @@ class HelloAssoSettingsForm(FlaskForm):
         "Première date à importer",
         validators=[Optional()],
         format="%Y-%m-%d",
+    )
+    renewal_url = StringField(
+        "Lien de renouvellement (campagne HelloAsso)",
+        validators=[Optional(), Length(max=500), _http_url],
     )
 
 
