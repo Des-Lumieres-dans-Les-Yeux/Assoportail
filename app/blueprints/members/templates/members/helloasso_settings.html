@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}Réglages HelloAsso — Assoportail{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <h1 class="h3 mb-0">Réglages HelloAsso</h1>
+  <div class="d-flex gap-2 align-items-center flex-wrap">
+    <a href="{{ url_for('members.helloasso_qualification') }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-check2-square me-1" aria-hidden="true"></i>Qualification HelloAsso
+    </a>
+    <a href="{{ url_for('members.list_soutiens') }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Retour aux soutiens
+    </a>
+  </div>
+</div>
+
+<p class="text-muted mb-3" style="max-width: 46rem;">
+  Synchronisation automatique des adhésions HelloAsso vers le portail.
+  Les identifiants API (client ID / secret) restent dans le fichier
+  <code>.env</code> du serveur : ils ne sont jamais saisis ni affichés dans le portail.
+</p>
+
+<div class="card" style="max-width: 46rem;">
+  <div class="card-body p-4">
+    <form method="post">
+      {{ form.hidden_tag() }}
+
+      <div class="form-check form-switch mb-1">
+        {{ form.sync_enabled(class="form-check-input", role="switch", id="sync-enabled") }}
+        <label class="form-check-label fw-semibold" for="sync-enabled">
+          Activer la synchronisation automatique
+        </label>
+        <div class="form-text">
+          La synchronisation tourne toutes les 30 minutes. Décochez pour la suspendre
+          sans rien supprimer — les réglages sont conservés.
+        </div>
+      </div>
+
+      <hr class="my-4">
+
+      <div class="mb-4">
+        <label for="supporter-patterns" class="form-label fw-semibold">
+          Motifs «&nbsp;soutien&nbsp;» (un par ligne)
+        </label>
+        {{ form.supporter_patterns(class="form-control", id="supporter-patterns", rows=3) }}
+        <div class="form-text">
+          Un item dont le nom contient l'un de ces motifs (sans distinction de majuscules
+          ni de minuscules) est importé avec un compte portail à accès restreint
+          (<strong>Membre soutien</strong>). Les autres items deviennent des
+          <strong>Membres actifs</strong>.
+          Laissez vide pour importer toutes les adhésions comme actives.
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label for="start-date" class="form-label fw-semibold">Première date à importer</label>
+        {{ form.start_date(class="form-control", id="start-date", type="date", style="max-width: 16rem;") }}
+        <div class="form-text">
+          Fenêtre de départ du premier run, tant qu'aucune commande n'a été importée.
+          Priorité : dernière commande importée, puis cette date, puis la configuration
+          du serveur.
+        </div>
+      </div>
+
+      <div class="alert alert-light border d-flex align-items-center mb-4" role="status">
+        <i class="bi bi-info-circle me-2 text-secondary" aria-hidden="true"></i>
+        <div>
+          {% if watermark %}
+          Dernière commande importée : <strong>{{ watermark.strftime('%d/%m/%Y') }}</strong>
+          {% else %}
+          Dernière commande importée : <strong>aucune commande importée pour l'instant</strong>
+          {% endif %}
+          <span class="text-muted d-block small">
+            Watermark anti-double-import — il avance automatiquement et ne recule jamais.
+          </span>
+        </div>
+      </div>
+
+      <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary">
+          <i class="bi bi-check2 me-1" aria-hidden="true"></i>Enregistrer les réglages
+        </button>
+        <a href="{{ url_for('members.list_soutiens') }}" class="btn btn-outline-secondary">Annuler</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

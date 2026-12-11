@@ -110,6 +110,22 @@ class Config:
     SOCIAL_IMAGE_QUALITY: int = int(os.environ.get("SOCIAL_IMAGE_QUALITY", 85))
     SOCIAL_MAX_IMAGES_PER_POST: int = int(os.environ.get("SOCIAL_MAX_IMAGES_PER_POST", 10))
 
+    # HelloAsso API v5 — OAuth2 client credentials
+    # (spec 2026-12-09-helloasso-integration §5 P1). Le client est créé dans
+    # l'administration HelloAsso de l'asso (privilèges AccessPublicData,
+    # AccessTransactions, Checkout).
+    HELLOASSO_CLIENT_ID: str = os.environ.get("HELLOASSO_CLIENT_ID", "")
+    HELLOASSO_CLIENT_SECRET: str = os.environ.get("HELLOASSO_CLIENT_SECRET", "")
+    HELLOASSO_ORGANIZATION_SLUG: str = os.environ.get("HELLOASSO_ORGANIZATION_SLUG", "")
+    # Optionnel — défaut prod ; sandbox : https://api.helloasso-sandbox.com/v5.
+    # L'endpoint OAuth2 de token en est dérivé (schéma + hôte + /oauth2/token).
+    HELLOASSO_BASE_URL: str = os.environ.get("HELLOASSO_BASE_URL", "https://api.helloasso.com/v5")
+    # Optionnel — date ISO (AAAA-MM-JJ) de départ du premier run (pas de
+    # backfill : mettre la date de mise en service). Ensuite la synchro est
+    # incrémentale : le watermark en base (helloasso_sync_state, MD-2) est
+    # prioritaire sur ce flag (spec §5 P2, MD-3).
+    HELLOASSO_SYNC_FROM: str = os.environ.get("HELLOASSO_SYNC_FROM", "")
+
     # Web Push notifications (VAPID)
     # Generate with: flask vapid-keys
     VAPID_PUBLIC_KEY: str = os.environ.get("VAPID_PUBLIC_KEY", "")

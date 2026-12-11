@@ -1,5 +1,6 @@
 """Vitrine blueprint routes — public association showcase page."""
 
+import html
 from datetime import UTC, datetime
 
 from flask import render_template
@@ -67,6 +68,13 @@ def map_view():
                 "lat": c.latitude,
                 "lng": c.longitude,
                 "machine_name": machine_name,
+                # Échappé ICI (spec 2026-12-08-machine-soutien §3) : le template
+                # insère la valeur telle quelle, sans second esc() client.
+                "machine_soutien": (
+                    html.escape(active[0].machine.soutien)
+                    if active and active[0].machine.soutien
+                    else None
+                ),
                 "web_link": active[0].web_link if active else None,
                 "blog_link": c.blog_link,
                 "pathology": c.pathology,

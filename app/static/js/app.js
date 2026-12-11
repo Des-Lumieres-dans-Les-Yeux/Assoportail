@@ -335,6 +335,7 @@ document.addEventListener('DOMContentLoaded', function () {
   if (!roleSelect) return;
   var section = document.getElementById('permissions-section');
   if (!section) return;
+  var note = document.getElementById('soutien-note');
   var checkboxes = section.querySelectorAll('input[type="checkbox"]');
   // Source of truth is server-side (models/user.py), rendered as JSON in the
   // section's data attribute; the hardcoded list below is only a fallback.
@@ -352,12 +353,18 @@ document.addEventListener('DOMContentLoaded', function () {
     if (roleSelect.value === 'bureau') {
       section.classList.add('d-none');
       checkboxes.forEach(function (cb) { cb.checked = true; });
+    } else if (roleSelect.value === 'soutien') {
+      // RBAC 2026-12-10 R2 : soutien → aucune permission (le serveur force
+      // la liste vide à la soumission ; on décoche pour la cohérence).
+      section.classList.add('d-none');
+      checkboxes.forEach(function (cb) { cb.checked = false; });
     } else {
       section.classList.remove('d-none');
       checkboxes.forEach(function (cb) {
         cb.checked = memberExcluded.indexOf(cb.value) === -1;
       });
     }
+    if (note) note.classList.toggle('d-none', roleSelect.value !== 'soutien');
   });
 }());
 

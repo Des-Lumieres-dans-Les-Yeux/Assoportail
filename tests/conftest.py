@@ -22,11 +22,11 @@ import dataclasses
 import os
 import sys
 from collections.abc import Callable, Iterator
+from urllib.parse import urlparse
 
 import bcrypt
 import pytest
 from dotenv import load_dotenv
-from sqlalchemy.engine import make_url
 
 load_dotenv()
 
@@ -58,20 +58,35 @@ if _missing_env:
             "(infra par défaut assumée) : ALLOW_DEFAULT_TEST_INFRA=1."
         )
 
-# La suite vide chaque table après chaque test et supprime le schéma en fin de
-# session : seule une base dont le nom finit par « _test » est acceptée.
-_test_db_name = make_url(
-    os.environ.get(
-        "TEST_DATABASE_URL",
-        "postgresql://assoportail:devpassword@localhost:5432/assoportail_test",
-    )
-).database
-if not (_test_db_name or "").endswith("_test"):
-    raise pytest.UsageError(
-        f"TEST_DATABASE_URL vise la base « {_test_db_name} » : la suite vide et supprime "
-        "toutes ses tables. Utilisez une base dont le nom finit par « _test » "
-        "(par exemple assoportail_test)."
-    )
+
+# ---------------------------------------------------------------------------
+# Garde dure : la base de test doit être une base de TEST — décision W6
+# 2026-12-08 (D-W6-3, spec 2026-12-08-w6-surete-auth-lockout-conftest). La
+# suite fait drop_all/create_all : pointée sur la base dev, elle la détruirait.
+# ---------------------------------------------------------------------------
+
+
+def _check_test_database_url(url: str) -> None:
+    """Refuse une URL de test dont la base ne porte pas un nom de test.
+
+    Contrôle de chaîne PUR — aucune connexion à une base de données. Le nom
+    (segment path de l'URL) doit contenir ``test`` : couvre ``assoportail_test``,
+    le suffixe ``_test`` et ``test_*`` ; refuse ``assoportail_dev`` et toute
+    autre cible sans « test » dans le nom.
+    """
+    name = urlparse(url).path.lstrip("/")
+    if "test" not in name.lower():
+        raise pytest.UsageError(
+            f"Refus de lancer la suite : la base de test « {name} » ne contient "
+            "pas « test » dans son nom. La suite fait drop_all/create_all — "
+            "elle détruirait cette base. Pointez TEST_DATABASE_URL vers une "
+            "base dont le nom contient « test », par exemple …/assoportail_test."
+        )
+
+
+_test_db_url = os.environ.get("TEST_DATABASE_URL")
+if _test_db_url:
+    _check_test_database_url(_test_db_url)
 
 from flask import Flask
 from flask.testing import FlaskClient
@@ -148,6 +163,25 @@ def clean_db(app: Flask) -> Iterator[None]:
             _db.session.rollback()
         finally:
             _db.session.remove()
+
+
+@pytest.fixture(scope="function", autouse=True)
+def clean_lockout(app: Flask) -> None:
+    """Isolation des compteurs de verrouillage (W6 2026-12-08).
+
+    Ils vivent dans Redis, pas en base — ``clean_db`` ne les voit pas. Les
+    compteurs par couple s'accumulent sur 127.0.0.1 (IP du client de test)
+    d'un test à l'autre dans une session ; purgés avant chaque test, chaque
+    test part d'un état de verrouillage vierge.
+    """
+    import redis
+
+    try:
+        r = redis.from_url(app.config["RATELIMIT_STORAGE_URI"])
+        for key in r.scan_iter(match="lockout:*"):
+            r.delete(key)
+    except Exception as exc:
+        print(f"[conftest] purge des clés lockout ignorée : {exc}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------

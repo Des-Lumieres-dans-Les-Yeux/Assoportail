@@ -40,3 +40,10 @@ backups/
 
 # Rapports d'audit locaux, jamais versionnés
 audit-findings/
+
+# Artefacts de travail (maquettes, brouillons)
+specs/mockups/
+
+# Uploads de tests (recréé par pytest à chaque run, artefacts volatils —
+# gate G1 pre-push : des fichiers non suivis ici bloquent le push)
+tests/uploads_tmp/

@@ -43,6 +43,9 @@ MEMBER_EXCLUDED_PERMISSIONS: frozenset[str] = frozenset(p.value for p in _MEMBER
 MEMBER_DEFAULT_PERMISSIONS: frozenset[str] = frozenset(
     p.value for p in UserPermission if p not in _MEMBER_EXCLUDED
 )
+# Spec 2026-12-10-rbac-soutiens R1 : le soutien n'a AUCUN droit granulaire
+# (dashboard + adhésion propre uniquement).
+SOUTIEN_DEFAULT_PERMISSIONS: frozenset[str] = frozenset()
 
 
 class UserRole(enum.StrEnum):
@@ -50,6 +53,15 @@ class UserRole(enum.StrEnum):
 
     MEMBER = "member"
     BUREAU = "bureau"
+    SOUTIEN = "soutien"
+
+
+# Libellés français des rôles (spec 2026-12-10-rbac-soutiens R1, maquette 03).
+USER_ROLE_LABELS: dict[UserRole, str] = {
+    UserRole.BUREAU: "Bureau",
+    UserRole.MEMBER: "Membre actif",
+    UserRole.SOUTIEN: "Membre soutien",
+}
 
 
 class UserGender(enum.StrEnum):
@@ -78,7 +90,7 @@ class User(UserMixin, db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metac
         password_hash: Bcrypt hash of the user's password. Never stored in plain text.
         first_name: User's given name.
         last_name: User's family name.
-        role: Access level — ``member`` or ``bureau``.
+        role: Access level — ``member``, ``bureau`` or ``soutien``.
         gender: Self-reported gender identity.
         phone: Optional contact phone number.
         address: Optional postal address.
@@ -247,6 +259,11 @@ class User(UserMixin, db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metac
     def is_bureau(self) -> bool:
         """True if the user holds bureau-level access."""
         return self.role == UserRole.BUREAU
+
+    @property
+    def is_soutien(self) -> bool:
+        """True if the user holds the soutien (supporter) role."""
+        return self.role == UserRole.SOUTIEN
 
     def has_permission(self, permission: str | UserPermission) -> bool:
         """Check if the user has a specific granular permission.

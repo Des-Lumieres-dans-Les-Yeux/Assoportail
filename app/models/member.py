@@ -56,7 +56,10 @@ class Membership(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass 
         started_at: First day the membership is valid.
         expires_at: Last day the membership is valid.
         renewed_at: Date when a previous membership was renewed into this one.
-        helloasso_order_id: HelloAsso order reference (unique, nullable).
+        helloasso_order_id: HelloAsso order reference (informative, indexed,
+            NOT unique — one order may carry several beneficiaries).
+        helloasso_item_id: HelloAsso item reference — sync dedup key (unique,
+            nullable; ``None`` for cash / manually declared memberships).
         is_pending: True while awaiting HelloAsso payment confirmation.
         notes: Optional free-text notes.
         created_at: Record creation timestamp (UTC).
@@ -81,7 +84,8 @@ class Membership(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass 
     started_at: Mapped[date] = mapped_column(Date, nullable=False)
     expires_at: Mapped[date] = mapped_column(Date, nullable=False)
     renewed_at: Mapped[date | None] = mapped_column(Date, nullable=True)
-    helloasso_order_id: Mapped[str | None] = mapped_column(String(100), nullable=True, unique=True)
+    helloasso_order_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    helloasso_item_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
     is_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

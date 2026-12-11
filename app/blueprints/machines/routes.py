@@ -277,6 +277,7 @@ def create():
             year=form.year.data,
             status=form.status.data,
             notes=(form.notes.data or "").strip() or None,
+            soutien=(form.soutien.data or "").strip() or None,
             purchase_date=form.purchase_date.data,
             purchase_price=form.purchase_price.data,
             estimated_value=form.estimated_value.data,
@@ -338,6 +339,7 @@ def edit(machine_id: int):
             assert form.status.data is not None
             machine.status = MachineStatus(form.status.data)
         machine.notes = (form.notes.data or "").strip() or None
+        machine.soutien = (form.soutien.data or "").strip() or None
         db.session.commit()
         flash("Machine mise à jour.", "success")
         return redirect(url_for("machines.detail", machine_id=machine.id))

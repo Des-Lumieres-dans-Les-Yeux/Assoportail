@@ -1,3 +1,4 @@
+# managed: harness
 """Tests du review gate (scripts/review.py).
 
 TDD : ces tests précèdent l'implémentation. Le gate mécanique refuse tout
@@ -31,12 +32,16 @@ REVIEW = SCRIPTS / "review.py"
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
 
 
 def run_review(cwd, *args):
     return subprocess.run(
-        [sys.executable, str(REVIEW), *args], cwd=cwd, capture_output=True, text=True
+        [sys.executable, str(REVIEW), *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 

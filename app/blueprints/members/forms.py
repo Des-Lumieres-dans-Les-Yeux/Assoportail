@@ -15,9 +15,20 @@ from wtforms import (
 )
 from wtforms.validators import DataRequired, Email, Length, NumberRange, Optional, ValidationError
 
-from app.models.user import MEMBER_DEFAULT_PERMISSIONS, UserGender, UserPermission, UserRole
+from app.models.user import (
+    MEMBER_DEFAULT_PERMISSIONS,
+    USER_ROLE_LABELS,
+    UserGender,
+    UserPermission,
+    UserRole,
+)
 
-_ROLE_CHOICES = [(r.value, r.value.capitalize()) for r in UserRole]
+# Ordre et libellés français de la maquette 03 (spec 2026-12-10-rbac-soutiens R1).
+_ROLE_CHOICES = [
+    (UserRole.BUREAU.value, USER_ROLE_LABELS[UserRole.BUREAU]),
+    (UserRole.MEMBER.value, USER_ROLE_LABELS[UserRole.MEMBER]),
+    (UserRole.SOUTIEN.value, USER_ROLE_LABELS[UserRole.SOUTIEN]),
+]
 _GENDER_CHOICES = [
     (UserGender.NOT_SPECIFIED.value, "Non précisé"),
     (UserGender.MALE.value, "Homme"),
@@ -182,6 +193,22 @@ class HelloAssoMembershipForm(FlaskForm):
     def validate_expires_at(self, field):
         if field.data and self.started_at.data and field.data <= self.started_at.data:
             raise ValidationError("La date d'expiration doit être postérieure à la date de début.")
+
+
+class HelloAssoSettingsForm(FlaskForm):
+    """Form for the HelloAsso business settings (bureau only, spec P2b-2 R3).
+
+    Aucun champ credential — décision 2-a : le client ID / secret restent dans
+    le ``.env`` du serveur, jamais saisis ni affichés dans le portail.
+    """
+
+    sync_enabled = BooleanField("Activer la synchronisation automatique")
+    supporter_patterns = TextAreaField("Motifs « soutien » (un par ligne)")
+    start_date = DateField(
+        "Première date à importer",
+        validators=[Optional()],
+        format="%Y-%m-%d",
+    )
 
 
 class DeleteMemberForm(FlaskForm):

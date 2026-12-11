@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+
+{% block title %}Qualification HelloAsso — Assoportail{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <h1 class="h3 mb-0">Adhésions à qualifier <small class="text-muted fw-normal">({{ pending | length }})</small></h1>
+  <div class="d-flex gap-2 align-items-center flex-wrap">
+    <a href="{{ url_for('members.helloasso_settings') }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-gear me-1" aria-hidden="true"></i>Réglages HelloAsso
+    </a>
+    <a href="{{ url_for('members.list_soutiens') }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Retour aux soutiens
+    </a>
+  </div>
+</div>
+
+<p class="text-muted mb-3">
+  Items HelloAsso que la synchronisation n'a pas pu importer (commande portant plusieurs
+  bénéficiaires sans email distinguable, ou item malformé). Qualifiez chaque item :
+  assignez-le à un membre existant (nom, prénom) ou créez un nouveau membre.
+</p>
+
+{% if pending %}
+<div class="table-responsive mb-4">
+  <table class="table table-sm table-hover align-middle mb-0">
+    <thead class="table-light">
+      <tr>
+        <th scope="col">Prénom</th>
+        <th scope="col">Nom</th>
+        <th scope="col">Produit</th>
+        <th scope="col">Montant</th>
+        <th scope="col">Commande le</th>
+        <th scope="col">N° commande</th>
+        <th scope="col">Raison</th>
+        <th scope="col"><span class="visually-hidden">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for item in pending %}
+      <tr>
+        <td class="fw-semibold">{{ item.first_name or "—" }}</td>
+        <td class="fw-semibold">{{ item.last_name or "—" }}</td>
+        <td>{{ item.item_name or "—" }}</td>
+        <td>{{ "%.2f"|format(item.amount)|replace(".", ",") }} €</td>
+        <td>{{ item.order_date.strftime('%d/%m/%Y') }}</td>
+        <td class="text-muted">{{ item.helloasso_order_id }}</td>
+        <td>
+          {% if item.reason == "ambiguous_order" %}
+          <span class="badge bg-warning text-dark">2 bénéficiaires sans email distinguable</span>
+          {% else %}
+          <span class="badge bg-warning text-dark">Item malformé</span>
+          {% endif %}
+        </td>
+        <td>
+          <a href="{{ url_for('members.helloasso_qualification', qualify=item.helloasso_item_id) }}"
+             class="btn btn-primary btn-sm"{% if qualify_item and qualify_item.helloasso_item_id == item.helloasso_item_id %} aria-current="true"{% endif %}>
+            Qualifier
+          </a>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="card mx-auto mt-4 mb-4" style="max-width: 34rem;">
+  <div class="card-body text-center p-4">
+    <i class="bi bi-check2-circle text-muted" style="font-size: 2.5rem;" aria-hidden="true"></i>
+    <h2 class="h5 mt-3 mb-2">Aucun item à qualifier</h2>
+    <p class="text-muted mb-0">
+      Tous les items HelloAsso importés ou écartés sont traités. Les lignes qualifiées
+      ou écartées restent tracées en base (piste d'audit).
+    </p>
+  </div>
+</div>
+{% endif %}
+
+{% if qualify_item %}
+<div class="card mb-4" style="max-width: 46rem;">
+  <div class="card-header py-2 bg-white">
+    <h2 class="h6 mb-0">
+      Qualifier — {{ qualify_item.first_name or "" }} {{ qualify_item.last_name or "" }}
+      <small class="text-muted">(item {{ qualify_item.helloasso_item_id }}, commande {{ qualify_item.helloasso_order_id }})</small>
+    </h2>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('members.qualify_pending_item', helloasso_item_id=qualify_item.helloasso_item_id) }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-check mb-2">
+        <input class="form-check-input" type="radio" name="mode" id="mode-existing" value="existing" checked>
+        <label class="form-check-label fw-semibold" for="mode-existing">
+          Assigner à un membre existant
+        </label>
+      </div>
+      <div class="ms-4 mb-3">
+        <label for="user-search" class="visually-hidden">Rechercher un membre</label>
+        <input type="search" class="form-control form-control-sm mb-2" id="user-search"
+          placeholder="Filtrer par nom, prénom ou email…" aria-label="Rechercher un membre existant"
+          data-list-filter="qualification-users" style="max-width: 30rem;">
+        <div class="list-group list-group-flush mb-2" id="qualification-users" style="max-width: 30rem;">
+          {% for portal_user in portal_users %}
+          <label class="list-group-item d-flex gap-2 align-items-center py-2">
+            <input class="form-check-input mt-0" type="radio" name="existing_user_id"
+              value="{{ portal_user.id }}" aria-label="Sélectionner {{ portal_user.full_name }}">
+            <span class="fw-semibold">{{ portal_user.full_name }}</span>
+            <span class="text-muted small">{{ portal_user.email }}</span>
+            {% if portal_user.is_active %}
+            <span class="badge bg-success ms-auto">Compte actif</span>
+            {% else %}
+            <span class="badge bg-warning text-dark ms-auto">En attente</span>
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+        <p class="text-muted small mb-0">
+          L'adhésion sera montée sur ce compte ; son rôle n'est pas modifié.
+        </p>
+      </div>
+
+      <div class="form-check mb-2">
+        <input class="form-check-input" type="radio" name="mode" id="mode-new" value="new">
+        <label class="form-check-label fw-semibold" for="mode-new">
+          Créer un nouveau membre
+        </label>
+      </div>
+      <div class="ms-4 mb-3">
+        <div class="row g-2" style="max-width: 30rem;">
+          <div class="col-sm-6">
+            <label for="new-first-name" class="form-label small mb-1">Prénom</label>
+            <input type="text" class="form-control form-control-sm" id="new-first-name"
+              name="new_first_name" value="{{ qualify_item.first_name or "" }}" maxlength="100">
+          </div>
+          <div class="col-sm-6">
+            <label for="new-last-name" class="form-label small mb-1">Nom</label>
+            <input type="text" class="form-control form-control-sm" id="new-last-name"
+              name="new_last_name" value="{{ qualify_item.last_name or "" }}" maxlength="100">
+          </div>
+        </div>
+        <div style="max-width: 30rem;" class="mt-2">
+          <label for="new-email" class="form-label small mb-1">Email</label>
+          <input type="email" class="form-control form-control-sm" id="new-email"
+            name="new_email" maxlength="254"
+            placeholder="Email du bénéficiaire — non communiqué par HelloAsso">
+        </div>
+        <div style="max-width: 30rem;" class="mt-2">
+          <label for="new-role" class="form-label small mb-1">Rôle</label>
+          <select class="form-select form-select-sm" id="new-role" name="new_role">
+            {% for value, label in role_choices %}
+            <option value="{{ value }}"{% if suggested_role and value == suggested_role.value %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-check mt-2">
+          <input class="form-check-input" type="checkbox" id="new-is-active" name="new_is_active" value="y">
+          <label class="form-check-label small" for="new-is-active">Activer le compte immédiatement</label>
+        </div>
+        <p class="text-muted small mb-0">
+          Sinon : compte en attente de validation du bureau, avec réinitialisation de mot de passe.
+        </p>
+      </div>
+
+      <p class="text-muted small mb-3">
+        <i class="bi bi-info-circle me-1" aria-hidden="true"></i>Rôle suggéré d'après le produit
+        HelloAsso{% if suggested_role %} : <span class="fw-semibold">{{ suggested_role_label }}</span>{% endif %}
+        (modifiable par le bureau).      </p>
+
+      <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary btn-sm">Qualifier l'adhésion</button>
+        <a href="{{ url_for('members.helloasso_qualification') }}" class="btn btn-link btn-sm text-muted">Annuler</a>
+      </div>
+    </form>
+
+    <form method="post" action="{{ url_for('members.dismiss_pending_item', helloasso_item_id=qualify_item.helloasso_item_id) }}"
+          class="mt-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-outline-secondary btn-sm">Écarter</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<p class="text-muted small mb-0">
+  <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Les items qualifiés ou écartés restent tracés
+  (statut conservé) mais sortent de cette liste. Synchronisation HelloAsso toutes les 30 minutes.
+</p>
+{% endblock %}

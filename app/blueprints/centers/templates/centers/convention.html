@@ -221,7 +221,17 @@
   <div class="sig-box">
     <p>Pour le Bénéficiaire,</p>
     <p>{% if center.contacts %}{{ center.contacts[0].name }}{% endif %}</p>
+    {% if signature %}
+    {# Signature électronique (spec 2026-12-09 §4) : re-rendu du PDF signé —
+       l'image suit le template, aucun calcul de coordonnées. #}
+    <div class="sig-space" style="height: auto;">
+      <img src="{{ signature.data_uri }}" alt="Signature électronique"
+           style="max-width: 100%; max-height: 60pt;">
+      <p style="margin-top: 4px;">{{ signature.name }} — {{ signature.date_fr }} — signature électronique</p>
+    </div>
+    {% else %}
     <div class="sig-space"></div>
+    {% endif %}
   </div>
 </div>
 

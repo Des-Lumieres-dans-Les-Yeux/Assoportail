@@ -23,6 +23,14 @@ class SigningStatus(enum.StrEnum):
     CANCELLED = "cancelled"
 
 
+class SignatureMethod(enum.StrEnum):
+    """How the center signed a document (audit trail, spec 2026-12-09 §3)."""
+
+    DRAWN = "drawn"
+    IMPORTED = "imported"
+    SCAN = "scan"
+
+
 class CenterStatus(enum.StrEnum):
     """Partnership status with a healthcare center."""
 
@@ -74,7 +82,9 @@ class Center(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     convention_document_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
+        Integer,
+        ForeignKey("documents.id", ondelete="SET NULL", name="fk_centers_convention_document_id"),
+        nullable=True,
     )
     feedback_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     breakdown_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
@@ -318,11 +328,21 @@ class SigningRequest(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metacl
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submitter_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Signature électronique (spec 2026-12-09 §3) — piste d'audit.
+    signature_method: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    sign_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    consent_version: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    signature_document_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
+    )
 
     center: Mapped[Center] = relationship("Center", back_populates="signing_requests")
     document: Mapped[Document | None] = relationship("Document", foreign_keys=[document_id])
     signed_document: Mapped[Document | None] = relationship(
         "Document", foreign_keys=[signed_document_id]
+    )
+    signature_document: Mapped[Document | None] = relationship(
+        "Document", foreign_keys=[signature_document_id]
     )
     sent_by: Mapped[User | None] = relationship("User", foreign_keys=[sent_by_id])
 

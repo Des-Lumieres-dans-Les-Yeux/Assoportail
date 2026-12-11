@@ -10,6 +10,10 @@
        class="btn btn-outline-info btn-sm">
       <i class="bi bi-heart me-1" aria-hidden="true"></i>Bénévoles
     </a>
+    <a href="{{ url_for('members.list_soutiens') }}"
+       class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-people me-1" aria-hidden="true"></i>Soutiens
+    </a>
     <a href="{{ url_for('members.purge_inactive') }}"
        class="btn btn-outline-danger btn-sm"
        title="Purge RGPD — comptes inactifs depuis 2 ans">

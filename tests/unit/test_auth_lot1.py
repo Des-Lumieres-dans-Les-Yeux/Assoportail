@@ -24,6 +24,7 @@ import pytest
 from flask import Flask
 from flask.testing import FlaskClient
 
+from app.blueprints.auth import routes as auth_routes
 from app.extensions import db as _db
 from app.models.user import User, UserRole
 from tests.conftest import UserInfo, run_as_worker
@@ -433,7 +434,8 @@ class TestActivationLink:
 
 
 class TestLockout:
-    """Échecs comptés par couple (compte, adresse réseau) et par adresse, sur 15 minutes."""
+    """W6 2026-12-08 : échecs comptés par couple (compte, IP) et par adresse
+    réseau (seau global), fenêtre glissante de 10 minutes."""
 
     def test_five_failures_lock_the_account_for_their_address_only(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
@@ -458,25 +460,15 @@ class TestLockout:
         ok = _login(client, member_user.email, "motdepasse123", ip=ip_b)
         assert ok.status_code in {301, 302}
 
-    def test_failures_from_other_addresses_never_lock_the_owner(
-        self, app: Flask, member_user: UserInfo, client: FlaskClient
-    ) -> None:
-        """Des échecs répartis sur plusieurs adresses ne bloquent pas une adresse saine."""
-        attackers = [f"203.0.113.{n}" for n in range(21, 31)]
-        owner_ip = "203.0.113.99"
-        _purge_lockout(app, member_user.email, owner_ip, *attackers)
-
-        for ip in attackers:
-            for _ in range(5):
-                _login(client, member_user.email, "mauvais", ip=ip)
-
-        ok = _login(client, member_user.email, "motdepasse123", ip=owner_ip)
-        assert ok.status_code in {301, 302}
+    # W6 2026-12-08 (audit K3) : « 5 échecs depuis 2 IP verrouillent le compte »
+    # était exactement le DoS signalé — le test qui l'encodait est supprimé.
+    # Remplacé par tests/unit/test_auth_lockout_pair.py (pas de verrou
+    # transversal : le compte n'est plus verrouillable depuis une autre IP).
 
     def test_ipv6_failures_are_counted_per_slash_64(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
     ) -> None:
-        """Changer d'adresse à l'intérieur de son /64 ne remet pas le compteur à zéro."""
+        """Changer d'adresse à l'intérieur de son /64 ne remet pas le couple à zéro."""
         _purge_lockout(app, member_user.email, "2001:db8:1:2::", "2001:db8:1:3::")
 
         for n in range(1, 6):
@@ -492,27 +484,37 @@ class TestLockout:
     def test_ipv6_address_block_is_counted_per_slash_64(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
     ) -> None:
-        """20 échecs répartis sur 20 adresses d'un même /64 bloquent tout le /64."""
-        _purge_lockout(app, member_user.email, "2001:db8:5:6::", "inconnu-v6@test.com")
+        """Le seau IP se remplit par /64 : des adresses distinctes d'un même /64 le bloquent."""
+        _purge_lockout(app, member_user.email, "2001:db8:5:6::")
 
-        for n in range(1, 21):
-            _login(client, "inconnu-v6@test.com", "mauvais", ip=f"2001:db8:5:6::{n:x}")
+        n = 0
+        for email in ("inconnu-v6-a@test.com", "inconnu-v6-b@test.com"):
+            for _ in range(auth_routes._IP_BLOCK_ATTEMPTS // 2):
+                n += 1
+                _login(client, email, "mauvais", ip=f"2001:db8:5:6::{n:x}")
 
         refused = _login(client, member_user.email, "motdepasse123", ip="2001:db8:5:6::ff")
         assert refused.status_code == 200
         assert "Adresse email ou mot de passe incorrect" in refused.data.decode()
 
-    def test_ip_blocked_at_twenty_failures(
+    def test_ip_blocked_at_threshold_failures(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
     ) -> None:
-        """Une adresse réseau à 20 échecs est bloquée, quel que soit le compte visé."""
+        """Une adresse réseau au seuil du seau IP global est bloquée, quel que
+        soit le compte visé (W6 : seuil `_IP_BLOCK_ATTEMPTS`, fenêtre glissante
+        10 min)."""
         ip_x = "203.0.113.31"
         ip_y = "203.0.113.32"
         _purge_lockout(app, ip_x, ip_y, member_user.email)
 
-        for _ in range(20):
-            # Comptes inexistants : le blocage porte sur le réseau, pas le compte.
-            _login(client, "inconnu-pour-ip@test.com", "mauvais", ip=ip_x)
+        # W6 : le seau IP se remplit par répartition sur deux comptes — cinq
+        # échecs sur un seul couple verrouillent le couple et figeraient le
+        # seau à 5 (les tentatives refusées par le couple ne sont plus des
+        # échecs de mot de passe enregistrés). Comptes inexistants : le
+        # blocage porte sur le réseau, pas sur les comptes.
+        for email in ("inconnu-seau-a@test.com", "inconnu-seau-b@test.com"):
+            for _ in range(auth_routes._IP_BLOCK_ATTEMPTS // 2):
+                _login(client, email, "mauvais", ip=ip_x)
 
         refused = _login(client, member_user.email, "motdepasse123", ip=ip_x)
         assert refused.status_code == 200
@@ -522,51 +524,35 @@ class TestLockout:
         ok = _login(client, member_user.email, "motdepasse123", ip=ip_y)
         assert ok.status_code in {301, 302}
 
-    def test_success_resets_the_counter_of_its_address(
-        self, app: Flask, member_user: UserInfo, client: FlaskClient
-    ) -> None:
-        """Un succès remet à zéro le compteur de son adresse : pas de verrouillage différé."""
-        ip_a = "203.0.113.41"
-        _purge_lockout(app, member_user.email, ip_a)
-
-        for _ in range(4):
-            _login(client, member_user.email, "mauvais", ip=ip_a)
-        ok = _login(client, member_user.email, "motdepasse123", ip=ip_a)
-        assert ok.status_code in {301, 302}
-
-        # Client frais : « client » est connecté après `ok`, et /auth/login
-        # ignore la soumission d'une session déjà connectée (redirect) — les
-        # échecs du second round doivent venir d'une session anonyme.
-        c2 = app.test_client()
-        # Sans remise à zéro, ces 4 échecs s'ajouteraient aux 4 précédents
-        # (8 ≥ 5) et verrouilleraient le compte pour cette adresse.
-        for _ in range(4):
-            _login(c2, member_user.email, "mauvais", ip=ip_a)
-        ok2 = _login(c2, member_user.email, "motdepasse123", ip=ip_a)
-        assert ok2.status_code in {301, 302}
-
     def test_success_does_not_reset_the_ip_counter(
         self, app: Flask, member_user: UserInfo, client: FlaskClient
     ) -> None:
-        """Revue, point de logique 2 : un succès ne remet PAS à zéro le
-        compteur d'adresse réseau (il expire avec sa fenêtre de 15 minutes).
-        19 échecs + 1 succès + 1 échec depuis la même adresse → 20 → blocage.
-        (Ancienne propriété « le succès efface le compteur IP » : corrigée —
-        quiconque possède un compte pouvait sinon empêcher son adresse
-        d'atteindre les 20 échecs.)"""
+        """Revue, point de logique 2 (adapté W6 — seau IP au seuil 10) : un
+        succès ne remet PAS à zéro le seau IP (il expire avec sa fenêtre
+        glissante de 10 minutes). 9 échecs + 1 succès + 1 échec depuis la même
+        adresse → 10 → blocage. (Ancienne propriété « le succès efface le
+        compteur IP » : corrigée — quiconque possède un compte pouvait sinon
+        empêcher son adresse d'atteindre le seuil.)"""
         ip_a = "203.0.113.51"
-        unknown = "inconnu-compteur@test.com"
-        _purge_lockout(app, ip_a, unknown, member_user.email)
+        unknown_a = "inconnu-compteur-a@test.com"
+        unknown_b = "inconnu-compteur-b@test.com"
+        _purge_lockout(app, ip_a, unknown_a, unknown_b, member_user.email)
 
-        for _ in range(19):
-            _login(client, unknown, "mauvais", ip=ip_a)
+        # 9 échecs (seuil − 1) répartis sur deux comptes : 5 verrouillent le
+        # premier couple (sans intérêt pour la suite), le reste approche le
+        # seau de son seuil sans le franchir.
+        for _ in range(5):
+            _login(client, unknown_a, "mauvais", ip=ip_a)
+        for _ in range(auth_routes._IP_BLOCK_ATTEMPTS - 6):  # 5 + 4 = 9 = seuil − 1
+            _login(client, unknown_b, "mauvais", ip=ip_a)
         ok = _login(client, member_user.email, "motdepasse123", ip=ip_a)
         assert ok.status_code in {301, 302}
 
-        # Le succès n'a pas remis le compteur ip_a à zéro : le 20e échec
-        # (client frais) bloque l'adresse, même compte ou pas.
+        # Le succès n'a pas remis le seau ip_a à zéro : l'échec suivant (client
+        # frais, sur le compte qui n'en a que 4) atteint le seuil et bloque
+        # l'adresse, même compte ou pas.
         c2 = app.test_client()
-        _login(c2, unknown, "mauvais", ip=ip_a)
+        _login(c2, unknown_b, "mauvais", ip=ip_a)
         blocked = _login(c2, member_user.email, "motdepasse123", ip=ip_a)
         assert blocked.status_code == 200
         assert "Adresse email ou mot de passe incorrect" in blocked.data.decode()
@@ -1328,13 +1314,17 @@ class TestResetLinkCannotClearIpBlock:
 
         ip_x = "203.0.113.61"
         ip_y = "203.0.113.62"
-        unknown = "inconnu-blocage-resume@test.com"
-        _purge_lockout(app, ip_x, ip_y, unknown, member_user.email)
+        unknown_a = "inconnu-blocage-a@test.com"
+        unknown_b = "inconnu-blocage-b@test.com"
+        _purge_lockout(app, ip_x, ip_y, unknown_a, unknown_b, member_user.email)
 
-        # 20 échecs depuis ip_x (compte inexistant) : l'adresse est bloquée.
+        # Seau IP global atteint depuis ip_x : 5 + 5 échecs répartis sur deux
+        # comptes inexistants (cinq échecs sur un seul couple le verrouillent
+        # et figeraient le seau à 5 — W6). Adresse bloquée.
         setup = app.test_client()
-        for _ in range(20):
-            _login(setup, unknown, "mauvais", ip=ip_x)
+        for email in (unknown_a, unknown_b):
+            for _ in range(auth_routes._IP_BLOCK_ATTEMPTS // 2):
+                _login(setup, email, "mauvais", ip=ip_x)
 
         reset_urls = _capture_reset_urls(app, monkeypatch)
 
@@ -1363,11 +1353,9 @@ class TestResetLinkCannotClearIpBlock:
         body = html.unescape(refused.data.decode())
         assert "ne peut pas être traitée depuis cette connexion" in body
 
-        # Le compteur d'adresse réseau n'a PAS été effacé.
+        # Le seau IP n'a PAS été effacé (W6 : ZSET glissant `lockout:ip:*`).
         r = _redis.from_url(app.config["RATELIMIT_STORAGE_URI"])
-        fail_count = r.get(f"login_fail_ip:{ip_x}")
-        assert fail_count is not None
-        assert int(fail_count) >= 20
+        assert r.zcard(f"lockout:ip:{ip_x}") >= auth_routes._IP_BLOCK_ATTEMPTS
 
         # Le mot de passe n'a pas changé : l'ancien fonctionne depuis une
         # autre adresse réseau, le nouveau non.
@@ -1680,13 +1668,17 @@ class TestResetBlockedAddressPage:
         self, app: Flask, member_user: UserInfo, monkeypatch
     ) -> None:
         ip_x = "203.0.113.63"
-        unknown = "inconnu-page-bloquee@test.com"
-        _purge_lockout(app, ip_x, unknown, member_user.email)
+        unknown_a = "inconnu-page-a-bloquee@test.com"
+        unknown_b = "inconnu-page-b-bloquee@test.com"
+        _purge_lockout(app, ip_x, unknown_a, unknown_b, member_user.email)
 
-        # 20 échecs depuis ip_x (compte inexistant) : l'adresse est bloquée.
+        # Seau IP global atteint depuis ip_x : 5 + 5 échecs répartis sur deux
+        # comptes inexistants (cinq échecs sur un seul couple le verrouillent
+        # et figeraient le seau à 5 — W6). Adresse bloquée.
         setup = app.test_client()
-        for _ in range(20):
-            _login(setup, unknown, "mauvais", ip=ip_x)
+        for email in (unknown_a, unknown_b):
+            for _ in range(auth_routes._IP_BLOCK_ATTEMPTS // 2):
+                _login(setup, email, "mauvais", ip=ip_x)
 
         reset_urls = _capture_reset_urls(app, monkeypatch)
         c = app.test_client()

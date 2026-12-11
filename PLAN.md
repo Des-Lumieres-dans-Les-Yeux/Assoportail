@@ -501,7 +501,7 @@ AuditLog
 
 ## 7. HelloAsso Integration
 
-- Token stored in `.env` as `HELLOASSO_API_TOKEN`
+- OAuth2 `client_credentials` : `HELLOASSO_CLIENT_ID` / `HELLOASSO_CLIENT_SECRET` dans `.env` ; `refresh_token` rotatif persisté chiffré (MultiFernet), repli `client_credentials` si refresh invalide/expiré
 - Webhooks (if available) or polling for new memberships
 - Creates `Membership` records with `source=helloasso`
 - Manual cash memberships created via portal form
@@ -753,9 +753,11 @@ GOOGLE_OAUTH_REDIRECT_URI=https://yourdomain.com/auth/google/callback
 # OAuth token encryption (comma-separated for MultiFernet key rotation)
 ENCRYPTION_KEYS=base64-fernet-key-1,base64-fernet-key-2
 
-# HelloAsso
-HELLOASSO_API_TOKEN=
+# HelloAsso (OAuth2 client_credentials)
+HELLOASSO_CLIENT_ID=
+HELLOASSO_CLIENT_SECRET=
 HELLOASSO_ORGANIZATION_SLUG=
+# Optionnel : HELLOASSO_BASE_URL (défaut https://api.helloasso.com/v5)
 
 # File storage
 UPLOAD_FOLDER=/data/uploads

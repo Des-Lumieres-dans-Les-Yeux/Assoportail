@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+
+{% block title %}Soutiens — Assoportail{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <h1 class="h3 mb-0">Soutiens <small class="text-muted fw-normal">({{ soutiens | length }})</small></h1>
+  <div class="d-flex gap-2 align-items-center flex-wrap">
+    <a href="{{ url_for('members.helloasso_settings') }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-gear me-1" aria-hidden="true"></i>Réglages HelloAsso
+    </a>
+    <a href="{{ url_for('members.list_members') }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Retour aux membres
+    </a>
+  </div>
+</div>
+
+{% if soutiens %}
+<p class="text-muted mb-3">
+  Membres de soutien — compte portail à accès restreint : tableau de bord et leur
+  propre adhésion. Le tri actif&nbsp;/&nbsp;soutien suit les motifs saisis dans les
+  réglages HelloAsso ; les comptes en attente sont validés par le bureau.
+</p>
+
+{# Client-side search #}
+<div class="mb-3" style="max-width: 30rem;">
+  <label for="supporter-search" class="visually-hidden">Rechercher un soutien</label>
+  <input id="supporter-search" type="search" class="form-control form-control-sm"
+    placeholder="Filtrer par nom, email…" aria-label="Filtrer la liste des soutiens"
+    data-table-filter="soutiens-table">
+</div>
+
+<div class="table-responsive">
+  <table id="soutiens-table" class="table table-sm table-hover align-middle mb-0" data-sortable>
+    <thead class="table-light">
+      <tr>
+        <th scope="col" data-sort>Nom</th>
+        <th scope="col" data-sort>Email</th>
+        <th scope="col" data-sort>Compte</th>
+        <th scope="col" data-sort>Valide jusqu'au</th>
+        <th scope="col" data-sort>Montant</th>
+        <th scope="col">N° commande</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for soutien in soutiens %}
+    {% set membership = latest_membership.get(soutien.id) %}
+    <tr>
+      <td class="fw-semibold">{{ soutien.full_name }}</td>
+      <td>
+        <a href="mailto:{{ soutien.email }}" class="text-decoration-none">{{ soutien.email }}</a>
+      </td>
+      <td>
+        {% if soutien.is_active %}
+        <span class="badge bg-success">Actif</span>
+        {% else %}
+        <span class="badge bg-warning text-dark">En attente</span>
+        {% endif %}
+      </td>
+      <td>
+        {% if membership %}
+        <span data-sort-value="{{ membership.expires_at.isoformat() }}">{{ membership.expires_at.strftime('%d/%m/%Y') }}</span>
+        {% if membership.expires_at < today %}<br><span class="badge bg-secondary">Expiré</span>{% endif %}
+        {% else %}
+        <span class="text-muted">—</span>
+        {% endif %}
+      </td>
+      <td>
+        {% if membership %}
+        <span data-sort-value="{{ membership.amount }}">{{ "%.2f"|format(membership.amount)|replace(".", ",") }} €</span>
+        {% else %}
+        <span class="text-muted">—</span>
+        {% endif %}
+      </td>
+      <td class="text-muted">{{ membership.helloasso_order_id if membership and membership.helloasso_order_id else "—" }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<p class="text-muted small mt-3 mb-0">
+  <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Synchronisation HelloAsso toutes les 30 minutes{% if last_order_date %} — dernière commande importée : {{ last_order_date.strftime('%d/%m/%Y') }}{% endif %}.
+</p>
+{% else %}
+<div class="card mx-auto mt-4" style="max-width: 34rem;">
+  <div class="card-body text-center p-4">
+    <i class="bi bi-people text-muted" style="font-size: 2.5rem;" aria-hidden="true"></i>
+    <h2 class="h5 mt-3 mb-2">Aucun membre soutien pour l'instant</h2>
+    <p class="text-muted mb-3">
+      Les adhésions HelloAsso dont le nom contient l'un de vos motifs «&nbsp;soutien&nbsp;»
+      apparaîtront ici — avec un compte portail à accès restreint — dès la prochaine
+      synchronisation (toutes les 30 minutes).
+    </p>
+    <a href="{{ url_for('members.helloasso_settings') }}" class="btn btn-primary btn-sm">
+      <i class="bi bi-gear me-1" aria-hidden="true"></i>Vérifier les motifs dans les réglages
+    </a>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

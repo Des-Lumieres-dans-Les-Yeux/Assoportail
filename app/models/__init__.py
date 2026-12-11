@@ -18,6 +18,14 @@ from app.models.event import (
     Expense,
     VolunteerSlotAvailability,
 )
+from app.models.helloasso import (
+    HelloAssoCredentials,
+    HelloAssoPendingItem,
+    HelloAssoPendingReason,
+    HelloAssoPendingStatus,
+    HelloAssoSettings,
+    HelloAssoSyncState,
+)
 from app.models.machine import Machine, MachineInstallation, MaintenanceRecord
 from app.models.mailing import MailingCampaign, MailingRecipient
 from app.models.meeting import Meeting
@@ -49,6 +57,12 @@ __all__ = [
     "EventMachine",
     "EventVolunteer",
     "GmailToken",
+    "HelloAssoCredentials",
+    "HelloAssoPendingItem",
+    "HelloAssoPendingReason",
+    "HelloAssoPendingStatus",
+    "HelloAssoSettings",
+    "HelloAssoSyncState",
     "InboundEmail",
     "MailingCampaign",
     "MailingRecipient",

@@ -1,6 +1,6 @@
 """Members blueprint routes — member management and member profile."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import cast
 
 from flask import Response, abort, flash, redirect, render_template, request, url_for
@@ -14,6 +14,7 @@ from app.blueprints.members.forms import (
     CashMembershipForm,
     DeleteMemberForm,
     HelloAssoMembershipForm,
+    HelloAssoSettingsForm,
     MemberCreateForm,
     MemberEditForm,
     ProfileEditForm,
@@ -21,17 +22,26 @@ from app.blueprints.members.forms import (
 from app.decorators import bureau_required
 from app.extensions import db
 from app.models.api_token import ApiToken
+from app.models.helloasso import (
+    HelloAssoPendingItem,
+    HelloAssoPendingStatus,
+    HelloAssoSettings,
+    HelloAssoSyncState,
+)
 from app.models.member import Membership, MembershipSource
 from app.models.task import Task, TaskStatus
 from app.models.user import (
     BUREAU_DEFAULT_PERMISSIONS,
     MEMBER_DEFAULT_PERMISSIONS,
     MEMBER_EXCLUDED_PERMISSIONS,
+    SOUTIEN_DEFAULT_PERMISSIONS,
+    USER_ROLE_LABELS,
     User,
     UserGender,
     UserRole,
 )
 from app.services.csv_io import export_members_csv, parse_members_csv
+from app.services.helloasso import MEMBERSHIP_DURATION_DAYS, suggested_role_for_item_name
 
 # ---------------------------------------------------------------------------
 # Member list and detail — bureau only
@@ -594,17 +604,25 @@ def create():
             # core.py:215) ; les stubs élargissent vers tuple[()].
             cast("list[str]", form.email.errors).append("Cette adresse email est déjà utilisée.")
         else:
+            # RBAC 2026-12-10 R2 : rôle soutien → permissions FORCÉES vides
+            # côté serveur (la soumission du formulaire est ignorée).
+            role = UserRole(form.role.data)
+            permissions = (
+                list(SOUTIEN_DEFAULT_PERMISSIONS)
+                if role == UserRole.SOUTIEN
+                else cast("list[str]", form.permissions.data or [])
+            )
             user = User(
                 email=email,
                 first_name=form.first_name.data.strip(),
                 last_name=form.last_name.data.strip(),
-                role=form.role.data,
+                role=role,
                 gender=form.gender.data,
                 phone=(form.phone.data or "").strip() or None,
                 address=(form.address.data or "").strip() or None,
                 is_active=True,
                 must_change_password=True,
-                permissions=form.permissions.data or [],
+                permissions=permissions,
             )
             # MD-1: the bureau sets no password — unusable random hash until
             # the member chooses one via the activation link.
@@ -689,9 +707,14 @@ def edit(user_id: int):
         user.phone = (form.phone.data or "").strip() or None
         user.address = (form.address.data or "").strip() or None
         user.is_active = form.is_active.data
-        # MultiCheckboxField → list[str] à l'exécution ; le membre « str » du
-        # stub est du bruit.
-        user.permissions = cast("list[str]", form.permissions.data or [])
+        # RBAC 2026-12-10 R2 : rôle soutien → permissions FORCÉES vides côté
+        # serveur ; MultiCheckboxField → list[str] à l'exécution (le membre
+        # « str » du stub est du bruit).
+        user.permissions = (
+            list(SOUTIEN_DEFAULT_PERMISSIONS)
+            if user.role == UserRole.SOUTIEN
+            else cast("list[str]", form.permissions.data or [])
+        )
         db.session.commit()
         flash("Profil mis à jour.", "success")
         return redirect(url_for("members.detail", user_id=user.id))
@@ -829,6 +852,290 @@ def add_helloasso_membership(user_id: int):
                 flash(error, "danger")
 
     return redirect(url_for("members.detail", user_id=user_id))
+
+
+# ---------------------------------------------------------------------------
+# HelloAsso soutiens, qualification & portal settings — bureau only
+# (spec P2b-2 ; section soutiens remplacée par spec 2026-12-10-rbac-soutiens R4)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/soutiens")
+@bureau_required
+def list_soutiens():
+    """Liste des USERS à rôle « soutien » et de leur dernière adhésion.
+
+    RBAC 2026-12-10 R4 (choix 4a) : le soutien a un compte portail à accès
+    restreint — plus de table « soutien sans compte ». Ordre desc par
+    création du compte (spec R4).
+    """
+    soutiens = db.session.scalars(
+        db.select(User).where(User.role == UserRole.SOUTIEN).order_by(User.created_at.desc())
+    ).all()
+    # Dernière adhésion par soutien (la plus récente d'abord → première vue).
+    latest_membership: dict[int, Membership] = {}
+    if soutiens:
+        rows = db.session.scalars(
+            db.select(Membership)
+            .where(Membership.user_id.in_([u.id for u in soutiens]))
+            .order_by(Membership.created_at.desc())
+        ).all()
+        for membership in rows:
+            latest_membership.setdefault(membership.user_id, membership)
+    sync_state = db.session.get(HelloAssoSyncState, 1)
+    return render_template(
+        "members/soutiens.html",
+        soutiens=soutiens,
+        latest_membership=latest_membership,
+        last_order_date=sync_state.last_order_date if sync_state is not None else None,
+        today=date.today(),
+    )
+
+
+@bp.route("/helloasso/qualification")
+@bureau_required
+def helloasso_qualification():
+    """Panel « Qualification HelloAsso » (spec 2026-12-10-rbac-soutiens R7).
+
+    Liste les items non importés (``helloasso_pending_items``, statut
+    pending) ; ``?qualify=<helloasso_item_id>`` ouvre le bloc de
+    qualification avec le rôle suggéré (motifs « soutien » des réglages).
+    """
+    pending = db.session.scalars(
+        db.select(HelloAssoPendingItem)
+        .where(HelloAssoPendingItem.status == HelloAssoPendingStatus.PENDING)
+        .order_by(HelloAssoPendingItem.created_at.desc())
+    ).all()
+
+    qualify_item = None
+    qualify_id = request.args.get("qualify", type=int)
+    if qualify_id is not None:
+        qualify_item = db.session.execute(
+            db.select(HelloAssoPendingItem).where(
+                HelloAssoPendingItem.helloasso_item_id == qualify_id,
+                HelloAssoPendingItem.status == HelloAssoPendingStatus.PENDING,
+            )
+        ).scalar_one_or_none()
+
+    suggested_role: UserRole | None = None
+    if qualify_item is not None:
+        suggested_role = suggested_role_for_item_name(qualify_item.item_name)
+
+    # Comptes proposés à l'assignation (mode « membre existant »).
+    portal_users = db.session.scalars(
+        db.select(User).order_by(User.last_name, User.first_name)
+    ).all()
+
+    return render_template(
+        "members/helloasso_qualification.html",
+        pending=pending,
+        qualify_item=qualify_item,
+        suggested_role=suggested_role,
+        suggested_role_label=(
+            USER_ROLE_LABELS[suggested_role] if suggested_role is not None else None
+        ),
+        portal_users=portal_users,
+        role_choices=[(r.value, USER_ROLE_LABELS[r]) for r in UserRole],
+        today=date.today(),
+    )
+
+
+@bp.route("/helloasso/qualification/<int:helloasso_item_id>/qualify", methods=["POST"])
+@bureau_required
+def qualify_pending_item(helloasso_item_id: int):
+    """Qualifie un item pending : assignation à un compte existant ou
+    création d'un nouveau membre (spec 2026-12-10-rbac-soutiens R7).
+
+    L'adhésion montée reprend l'item (montant, dates commande + 365 j,
+    ids HelloAsso) ; le rôle du compte existant n'est JAMAIS modifié.
+    Item déjà traité (qualified/dismissed) → refus nommé, pas de doublon.
+    """
+    item = db.session.execute(
+        db.select(HelloAssoPendingItem).where(
+            HelloAssoPendingItem.helloasso_item_id == helloasso_item_id,
+            HelloAssoPendingItem.status == HelloAssoPendingStatus.PENDING,
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        flash("Item introuvable ou déjà traité.", "danger")
+        return redirect(url_for("members.helloasso_qualification"))
+
+    mode = request.form.get("mode")
+    if mode == "existing":
+        _qualify_existing(item)
+    elif mode == "new":
+        _qualify_new_member(item)
+    else:
+        flash("Mode de qualification inconnu.", "danger")
+    return redirect(url_for("members.helloasso_qualification"))
+
+
+def _mount_pending_membership(item: HelloAssoPendingItem, user_id: int) -> Membership:
+    """Monte la Membership HelloAsso de l'item sur le compte choisi."""
+    membership = Membership(
+        user_id=user_id,
+        source=MembershipSource.HELLOASSO,
+        amount=item.amount,
+        started_at=item.order_date,
+        expires_at=item.order_date + timedelta(days=MEMBERSHIP_DURATION_DAYS),
+        helloasso_order_id=item.helloasso_order_id,
+        helloasso_item_id=item.helloasso_item_id,
+        is_pending=False,
+    )
+    db.session.add(membership)
+    return membership
+
+
+def _qualify_existing(item: HelloAssoPendingItem) -> None:
+    """Assignation à un membre existant — son rôle n'est pas modifié."""
+    user_id = request.form.get("existing_user_id", type=int)
+    user = db.session.get(User, user_id) if user_id is not None else None
+    if user is None:
+        flash("Choisissez un membre du portail à qualifier.", "danger")
+        return
+    already = db.session.execute(
+        db.select(Membership.id).filter_by(helloasso_item_id=item.helloasso_item_id)
+    ).first()
+    if already is not None:
+        flash("Une adhésion existe déjà pour cet item HelloAsso.", "danger")
+        return
+    _mount_pending_membership(item, user.id)
+    item.status = HelloAssoPendingStatus.QUALIFIED
+    db.session.commit()
+    flash(f"Adhésion rattachée au compte {user.full_name}.", "success")
+
+
+def _qualify_new_member(item: HelloAssoPendingItem) -> None:
+    """Création d'un nouveau membre depuis l'item pending.
+
+    « Activer le compte immédiatement » coché → flux d'activation existant
+    (``queue_activation_email``) ; échec de la file → AUCUN compte créé
+    (même garde que ``members.create``). Décoché → compte en attente,
+    mot de passe aléatoire inutilisable, aucun email.
+    Rôle soutien → permissions forcées vides (RBAC R2).
+    """
+    import secrets
+
+    first = (request.form.get("new_first_name") or "").strip()
+    last = (request.form.get("new_last_name") or "").strip()
+    email = (request.form.get("new_email") or "").strip().lower()
+    role_value = request.form.get("new_role") or UserRole.MEMBER.value
+    is_active = bool(request.form.get("new_is_active"))
+
+    if not first or not last or not email:
+        flash("Prénom, nom et email du nouveau membre sont obligatoires.", "danger")
+        return
+    valid_roles = {r.value for r in UserRole}
+    if role_value not in valid_roles:
+        flash("Rôle invalide.", "danger")
+        return
+    existing = db.session.execute(db.select(User).filter_by(email=email)).scalar_one_or_none()
+    if existing is not None:
+        flash("Cette adresse email est déjà utilisée.", "danger")
+        return
+
+    role = UserRole(role_value)
+    user = User(
+        email=email,
+        first_name=first,
+        last_name=last,
+        role=role,
+        is_active=is_active,
+        must_change_password=True,
+        permissions=(
+            list(SOUTIEN_DEFAULT_PERMISSIONS)
+            if role == UserRole.SOUTIEN
+            else list(MEMBER_DEFAULT_PERMISSIONS)
+        ),
+    )
+    user.set_password(secrets.token_urlsafe(32))
+    if is_active:
+        from app.services.activation import queue_activation_email
+
+        if not queue_activation_email(user):
+            flash(
+                "Impossible d'envoyer l'e-mail d'activation (adresse du portail "
+                "non configurée ou file de tâches indisponible) : le compte "
+                "n'a pas été créé.",
+                "danger",
+            )
+            return
+    db.session.add(user)
+    db.session.flush()  # populate user.id before the FK insert
+    _mount_pending_membership(item, user.id)
+    item.status = HelloAssoPendingStatus.QUALIFIED
+    db.session.commit()
+    flash(f"Nouveau membre {user.full_name} créé et adhésion rattachée.", "success")
+
+
+@bp.route("/helloasso/qualification/<int:helloasso_item_id>/dismiss", methods=["POST"])
+@bureau_required
+def dismiss_pending_item(helloasso_item_id: int):
+    """Écarte un item pending (statut dismissed — la ligne est CONSERVÉE,
+    piste d'audit, spec R7)."""
+    item = db.session.execute(
+        db.select(HelloAssoPendingItem).where(
+            HelloAssoPendingItem.helloasso_item_id == helloasso_item_id,
+            HelloAssoPendingItem.status == HelloAssoPendingStatus.PENDING,
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        flash("Item introuvable ou déjà traité.", "danger")
+        return redirect(url_for("members.helloasso_qualification"))
+    item.status = HelloAssoPendingStatus.DISMISSED
+    db.session.commit()
+    flash("Item écarté (conservé pour la piste d'audit).", "success")
+    return redirect(url_for("members.helloasso_qualification"))
+
+
+@bp.route("/helloasso/parametres", methods=["GET", "POST"])
+@bureau_required
+def helloasso_settings():
+    """Edit the HelloAsso business settings (bureau only — décision 2-a).
+
+    Les credentials (client ID / secret) restent dans le ``.env`` du serveur :
+    aucun champ credential ici (spec 2026-12-09-helloasso-p2b-soutiens §2 R3).
+    """
+    import json
+
+    settings = HelloAssoSettings.get()
+    sync_state = db.session.get(HelloAssoSyncState, 1)
+    watermark = sync_state.last_order_date if sync_state is not None else None
+
+    form = HelloAssoSettingsForm()
+    if form.validate_on_submit():
+        patterns = [
+            line.strip()
+            for line in (form.supporter_patterns.data or "").splitlines()
+            if line.strip()
+        ]
+        settings.supporter_patterns = json.dumps(patterns, ensure_ascii=False)
+        settings.sync_enabled = bool(form.sync_enabled.data)
+        settings.start_date = form.start_date.data
+        settings.updated_at = datetime.now(UTC)
+        db.session.commit()
+        flash("Réglages HelloAsso enregistrés.", "success")
+        return redirect(url_for("members.helloasso_settings"))
+
+    if request.method == "POST":
+        # POST invalide : erreurs en flash, rien n'est enregistré (pattern PRG).
+        for field_errors in form.errors.values():
+            for error in field_errors:
+                flash(error, "danger")
+        return redirect(url_for("members.helloasso_settings"))
+
+    # GET : préremplissage depuis les réglages stockés.
+    form.sync_enabled.data = settings.sync_enabled
+    try:
+        stored_patterns = json.loads(settings.supporter_patterns or "[]")
+    except ValueError:
+        stored_patterns = []
+    form.supporter_patterns.data = (
+        "\n".join(stored_patterns) if isinstance(stored_patterns, list) else ""
+    )
+    form.start_date.data = settings.start_date
+
+    return render_template("members/helloasso_settings.html", form=form, watermark=watermark)
 
 
 # ---------------------------------------------------------------------------
