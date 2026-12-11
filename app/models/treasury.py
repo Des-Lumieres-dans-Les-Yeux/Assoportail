@@ -47,6 +47,10 @@ class TransactionSource(StrEnum):
     EXPENSE = "expense"
     DONATION = "donation"
     MEMBERSHIP = "membership"
+    # Spec 2026-12-11-helloasso-p3-dons MD-2 : dons importés de HelloAsso.
+    # Volontairement HORS _CERFA_SOURCES (décision CERFA §8 : les CERFA des
+    # dons HelloAsso sont déjà générés par HelloAsso).
+    HELLOASSO = "helloasso"
 
 
 class Tag(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
@@ -104,6 +108,12 @@ class Transaction(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass
         String(20), nullable=False, default=TransactionSource.MANUAL.value
     )
     source_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Référence de commande HelloAsso — clé de dédup de l'import des dons
+    # (spec P3 R1/MD-1 : 1 commande Don Processed = 1 Transaction).
+    # NULL pour les transactions non importées (manuelles, event, …).
+    helloasso_order_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, unique=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )

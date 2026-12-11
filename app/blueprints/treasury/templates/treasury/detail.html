@@ -68,6 +68,7 @@
         {% elif transaction.source == 'expense' %}Note de frais
         {% elif transaction.source == 'donation' %}Don
         {% elif transaction.source == 'membership' %}Adhésion
+        {% elif transaction.source == 'helloasso' %}HelloAsso
         {% else %}{{ transaction.source }}{% endif %}
       </span>
     </li>

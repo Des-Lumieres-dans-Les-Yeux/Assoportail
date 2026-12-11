@@ -834,5 +834,5 @@ class TestTaskActivation:
         with app.test_request_context():
             result = sync_helloasso.run()
 
-        assert result == "imported 1 new membership(s)"
+        assert result == "imported 1 new membership(s), 0 donation(s)"
         assert _count(app, Membership) == 1

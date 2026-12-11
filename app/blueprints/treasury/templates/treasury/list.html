@@ -52,6 +52,7 @@
     <option value="expense" {% if source_filter == 'expense' %}selected{% endif %}>Note de frais</option>
     <option value="donation" {% if source_filter == 'donation' %}selected{% endif %}>Don</option>
     <option value="membership" {% if source_filter == 'membership' %}selected{% endif %}>Adhésion</option>
+    <option value="helloasso" {% if source_filter == 'helloasso' %}selected{% endif %}>HelloAsso</option>
   </select>
   <input type="date" name="date_from" class="form-control form-control-sm" style="width: auto;"
          value="{{ date_from }}" aria-label="Du">

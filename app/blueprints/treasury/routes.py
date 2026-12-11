@@ -591,6 +591,7 @@ def export_xlsx():
         "expense": "Note de frais",
         "donation": "Don",
         "membership": "Adhésion",
+        "helloasso": "HelloAsso",
     }
     for row_num, tx in enumerate(transactions, 2):
         ws.cell(row=row_num, column=1, value=tx.date.strftime("%d/%m/%Y"))

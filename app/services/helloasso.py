@@ -280,6 +280,42 @@ class HelloAssoClient:
             totalPages=total_pages,
         )
 
+    def get_donation_items(
+        self,
+        page_index: int = 1,
+        page_size: int = 20,
+        from_date: datetime | None = None,
+    ) -> HelloAssoPage:
+        """Fetch one page of donation order items from HelloAsso (spec P3 MD-5).
+
+        Même endpoint et mêmes paramètres que :meth:`get_membership_items`
+        (``from`` + pagination), ``formType=Donation`` (filtre côté serveur).
+        La méthode adhésions reste inchangée (protection non-régression).
+
+        Raises:
+            httpx.HTTPStatusError: On non-2xx API responses.
+        """
+        params: dict[str, int | str] = {
+            "pageIndex": page_index,
+            "pageSize": page_size,
+            "formType": "Donation",
+        }
+        if from_date:
+            params["from"] = from_date.strftime("%Y-%m-%dT%H:%M:%S")
+
+        url = f"{self._base_url}/organizations/{self._org_slug}/orders"
+
+        with httpx.Client(timeout=self.TIMEOUT) as client:
+            response = client.get(url, headers=self._auth_headers(), params=params)
+            response.raise_for_status()
+            raw = response.json()
+
+        flat_items, total_pages = _flatten_orders(raw)
+        return HelloAssoPage(
+            data=[HelloAssoItem(**i) for i in flat_items],
+            totalPages=total_pages,
+        )
+
     def get_forms(self, page_index: int = 1, page_size: int = 100) -> HelloAssoFormsPage:
         """Fetch one page of the organization's forms (spec P4 R4.1 — discovery).
 
@@ -939,6 +975,138 @@ def _random_password() -> str:
     """
     alphabet = string.ascii_letters + string.digits + string.punctuation
     return "".join(secrets.choice(alphabet) for _ in range(20))
+
+
+# ---------------------------------------------------------------------------
+# Import des dons (spec 2026-12-11-helloasso-p3-dons)
+# ---------------------------------------------------------------------------
+
+
+def sync_helloasso_donations(
+    client_id: str,
+    client_secret: str,
+    org_slug: str,
+    from_date: datetime | None = None,
+) -> int:
+    """Fetch HelloAsso donation orders and import them as treasury Transactions.
+
+    Import simplifié (spec 2026-12-11-helloasso-p3-dons) — même structure que
+    :func:`sync_helloasso_memberships` :
+
+      - fetch dédié ``formType=Donation`` (MD-5), items ``Processed``
+        uniquement — ``Refunded``/``Cancelled`` sont skipés (MD-6) ;
+      - MD-1 : 1 commande = 1 ``Transaction`` — montant = somme des centimes
+        des items → euros (``Decimal``, ``Numeric(12,2)``), date =
+        ``order.date.date()`` ;
+      - MD-3 : donateur = payeur (``donor_first_name``/``donor_name``/
+        ``donor_email``) ; pas d'adresse en API v5 → champs adresse NULL,
+        ``created_by_id`` NULL (import système), ``type`` income ;
+      - MD-4 : description déterministe ``Don HelloAsso — commande <id>`` ;
+      - MD-2 : source ``helloasso`` — volontairement hors ``_CERFA_SOURCES``
+        (les CERFA des dons HelloAsso sont générés par HelloAsso) ;
+      - R3 : dédup par ``helloasso_order_id`` (commande déjà présente →
+        skip), savepoint par commande — échec isolé → warning nommé
+        (id commande + montant), le run continue (MD-6) ;
+      - MD-7 : watermark partagé (``_update_sync_watermark``, ne recule
+        jamais), départ résolu par :func:`_resolve_from_date`.
+
+    Args:
+        client_id: HelloAsso OAuth2 client ID (from ``.env``).
+        client_secret: HelloAsso OAuth2 client secret (from ``.env``).
+        org_slug: Organisation slug (from ``.env``).
+        from_date: Lower bound for order date filtering. ``None`` → résolu
+            comme pour les adhésions (MD-3/MD-7).
+
+    Returns:
+        Number of new ``Transaction`` records created in this run.
+    """
+    from app.models.treasury import Transaction, TransactionSource, TransactionType
+
+    from_date = _resolve_from_date(from_date)
+
+    client = HelloAssoClient(
+        client_id,
+        client_secret,
+        org_slug,
+        base_url=current_app.config.get("HELLOASSO_BASE_URL") or None,
+    )
+    created = 0
+    max_order_date: date | None = None
+    page = 1
+
+    while True:
+        try:
+            page_data = client.get_donation_items(
+                page_index=page, page_size=20, from_date=from_date
+            )
+        except httpx.HTTPStatusError as exc:
+            logger.error("HelloAsso API error (donations, page %d): %s", page, exc)
+            break
+        except Exception:
+            logger.exception("Unexpected error fetching HelloAsso donation page %d", page)
+            break
+
+        # MD-1 : groupement PAR COMMANDE des items Don Processed.
+        orders_by_id: dict[int, list[HelloAssoItem]] = {}
+        for item in page_data.data:
+            if item.type != "Donation" or item.state != "Processed":
+                continue
+            orders_by_id.setdefault(item.order.id, []).append(item)
+
+        for order_pk, items in orders_by_id.items():
+            order_id = str(order_pk)
+            amount = Decimal(sum(item.amount for item in items)) / 100
+            try:
+                with db.session.begin_nested():
+                    # Dédup (R3) : commande déjà importée → skip.
+                    existing = db.session.execute(
+                        db.select(Transaction.id).filter_by(helloasso_order_id=order_id)
+                    ).first()
+                    if existing:
+                        continue
+
+                    payer = items[0].order.payer
+                    started = items[0].order.date.date()
+                    db.session.add(
+                        Transaction(
+                            type=TransactionType.INCOME.value,
+                            amount=amount,
+                            date=started,
+                            description=f"Don HelloAsso — commande {order_pk}",
+                            source=TransactionSource.HELLOASSO.value,
+                            helloasso_order_id=order_id,
+                            donor_first_name=payer.first_name,
+                            donor_name=f"{payer.first_name} {payer.last_name}",
+                            donor_email=payer.email,
+                        )
+                    )
+                    # Flush déterministe DANS le savepoint : un échec ne
+                    # défit que cette commande (MD-6).
+                    db.session.flush()
+                    created += 1
+                    if max_order_date is None or started > max_order_date:
+                        max_order_date = started
+                    logger.info(
+                        "Imported HelloAsso donation (order %s, %.2f €)",
+                        order_id,
+                        amount,
+                    )
+            except Exception:
+                # MD-6 : échec isolé — warning nommé (id commande + montant),
+                # le run continue avec la commande suivante.
+                logger.exception(
+                    "Skipping malformed HelloAsso donation (order %s, %.2f €)",
+                    order_id,
+                    amount,
+                )
+
+        if page >= page_data.total_pages:
+            break
+        page += 1
+
+    db.session.commit()
+    _update_sync_watermark(max_order_date)
+    return created
 
 
 # ---------------------------------------------------------------------------
