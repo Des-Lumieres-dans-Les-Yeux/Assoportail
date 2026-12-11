@@ -8,6 +8,7 @@ import random
 import secrets
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from flask import abort, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user
@@ -35,6 +36,7 @@ from app.decorators import bureau_required
 from app.extensions import db, limiter
 from app.models.document import Document, DocumentType
 from app.models.tombola import Tombola, TombolaTicket, tombola_documents
+from app.services.helloasso import import_tombola_helloasso
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +229,37 @@ def upload(tombola_id: int):
     return redirect(url_for("tombola.detail", tombola_id=tombola_id))
 
 
+@bp.route("/<int:tombola_id>/import-helloasso", methods=["POST"])
+@bureau_required
+def import_helloasso(tombola_id: int):
+    """Import manuel des billets HelloAsso (spec P4 R3/R4 — action du bureau).
+
+    Même contrôle d'accès que ``upload``/``assign`` (``bureau_required``).
+    L'import est idempotent (dédup commande par ``order_ref``, R4.5) : le
+    re-cliquer ne crée pas de doublon. Aucune synchronisation automatique
+    (R6) — ce bouton est le seul déclencheur.
+    """
+    tombola = db.session.get(Tombola, tombola_id) or abort(404)
+    if tombola.is_anonymized:
+        flash("Cette tombola est archivée (anonymisée) — import impossible.", "warning")
+        return redirect(url_for("tombola.detail", tombola_id=tombola_id))
+    if not tombola.helloasso_url:
+        flash("Aucun lien billetterie HelloAsso n'est enregistré pour cette tombola.", "warning")
+        return redirect(url_for("tombola.detail", tombola_id=tombola_id))
+
+    result = import_tombola_helloasso(tombola, tombola.helloasso_url)
+    if result.error:
+        flash(result.error, "danger")
+    else:
+        flash(
+            f"{result.imported} billet(s) importé(s), "
+            f"{result.orders_already_imported} commande(s) déjà importée(s), "
+            f"{result.skipped_items} item(s) skippé(s) (non traités ou sans e-mail).",
+            "success",
+        )
+    return redirect(url_for("tombola.detail", tombola_id=tombola_id))
+
+
 @bp.route("/<int:tombola_id>/assign", methods=["POST"])
 @bureau_required
 def assign_numbers(tombola_id: int):
@@ -312,6 +345,12 @@ def edit(tombola_id: int):
         return redirect(url_for("tombola.detail", tombola_id=tombola_id))
     form = EditTombolaForm()
     if form.validate_on_submit():
+        raw_url = (form.helloasso_url.data or "").strip()
+        # Garde http(s) : l'URL stockée devient un href cliquable (detail.html) —
+        # un schéma exotique (javascript:…) ne doit jamais être persisté.
+        if raw_url and urlsplit(raw_url).scheme not in ("http", "https"):
+            flash("Le lien billetterie doit être une URL http(s).", "danger")
+            return redirect(url_for("tombola.detail", tombola_id=tombola_id))
         tombola.name = form.name.data.strip()
         if form.draw_date.data:
             tombola.draw_date = datetime(
@@ -322,6 +361,8 @@ def edit(tombola_id: int):
             )
         else:
             tombola.draw_date = None
+        # Chaîne vide → NULL (spec P4 R2) : pas de bouton HelloAsso sur detail.
+        tombola.helloasso_url = raw_url or None
         db.session.commit()
         flash("Tombola mise à jour.", "success")
     else:

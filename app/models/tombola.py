@@ -41,6 +41,9 @@ class Tombola(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     created_by_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # URL du formulaire HelloAsso de la billetterie (spec P4 R1) — saisie par
+    # le bureau dans la modale d'édition ; NULL = pas de bouton « Billetterie ».
+    helloasso_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     anonymized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # use_alter=True defers this FK to ALTER TABLE so SQLAlchemy can sort the
     # circular tombolas↔tombola_tickets dependency for CREATE/DROP ordering.

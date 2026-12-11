@@ -11,8 +11,17 @@ class CreateTombolaForm(FlaskForm):
     draw_date = DateField("Date du tirage", validators=[Optional()])
 
 
-# Reused for editing — same fields, different route.
-EditTombolaForm = CreateTombolaForm
+class EditTombolaForm(CreateTombolaForm):
+    """Modale d'édition (spec P4 R2) : champs de création + lien HelloAsso.
+
+    Pas de nouveau champ dans ``CreateTombolaForm`` : l'URL se saisit après
+    création, dans la modale. Chaîne vide → NULL (géré par la route).
+    """
+
+    helloasso_url = StringField(
+        "Lien billetterie HelloAsso",
+        validators=[Optional(), Length(max=500)],
+    )
 
 
 class MediaUploadForm(FlaskForm):

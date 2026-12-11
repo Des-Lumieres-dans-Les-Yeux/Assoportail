@@ -34,6 +34,18 @@
        class="btn btn-outline-primary btn-sm">
       <i class="bi bi-envelope me-1" aria-hidden="true"></i>Mailing
     </a>
+    {% if tombola.helloasso_url %}
+    <a href="{{ tombola.helloasso_url }}" target="_blank" rel="noopener"
+       class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Billetterie HelloAsso
+    </a>
+    <form method="post" action="{{ url_for('tombola.import_helloasso', tombola_id=tombola.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-download me-1" aria-hidden="true"></i>Importer depuis HelloAsso
+      </button>
+    </form>
+    {% endif %}
     {% endif %}
     <form method="post" action="{{ url_for('tombola.delete', tombola_id=tombola.id) }}"
           data-confirm="Supprimer cette tombola et tous ses billets ? Cette action est irréversible.">
@@ -67,6 +79,16 @@
             <label for="edit-draw-date" class="form-label">Date du tirage</label>
             <input type="date" id="edit-draw-date" name="draw_date" class="form-control"
                    value="{{ tombola.draw_date.strftime('%Y-%m-%d') if tombola.draw_date else '' }}">
+          </div>
+          <div class="mb-3">
+            <label for="edit-helloasso-url" class="form-label">Lien billetterie HelloAsso</label>
+            <input type="url" id="edit-helloasso-url" name="helloasso_url" class="form-control"
+                   value="{{ tombola.helloasso_url or '' }}" maxlength="500"
+                   placeholder="https://www.helloasso.com/associations/…/formulaires/…">
+            <div class="form-text">
+              URL du formulaire de billetterie HelloAsso (bouton « Partager » du formulaire).
+              Laisser vide pour masquer les boutons HelloAsso.
+            </div>
           </div>
         </div>
         <div class="modal-footer">

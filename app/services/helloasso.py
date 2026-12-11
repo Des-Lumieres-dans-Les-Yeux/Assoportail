@@ -20,6 +20,7 @@ Usage (from a Celery task or Flask shell)::
     )
 """
 
+import dataclasses
 import logging
 import secrets
 import string
@@ -35,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.extensions import db
 from app.models.member import Membership, MembershipSource
+from app.models.tombola import Tombola, TombolaTicket
 from app.models.user import (
     MEMBER_DEFAULT_PERMISSIONS,
     SOUTIEN_DEFAULT_PERMISSIONS,
@@ -141,6 +143,53 @@ class HelloAssoPage(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class HelloAssoForm(BaseModel):
+    """Un formulaire de l'organisation (``GET /forms`` — FormLightModel, spec P4 §2).
+
+    Seuls ``formType``/``formSlug`` sont nécessaires à la résolution
+    (endpoint orders par formulaire) ; les autres champs sont optionnels
+    (défensif : un champ absent ne doit pas faire échouer toute la page).
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    url: str | None = None
+    form_type: str = Field(alias="formType")
+    form_slug: str = Field(alias="formSlug")
+    title: str | None = None
+    state: str | None = None
+    organization_slug: str | None = Field(default=None, alias="organizationSlug")
+
+
+class HelloAssoFormsPage(BaseModel):
+    """One page of HelloAsso forms (``GET /organizations/{org}/forms``)."""
+
+    data: list[HelloAssoForm] = Field(default_factory=list)
+    total_pages: int = Field(1, alias="totalPages")
+
+    model_config = {"populate_by_name": True}
+
+
+def _flatten_orders(raw: dict) -> tuple[list[dict], int]:
+    """Aplatit les items sous leur commande + totalPages (forme API ``/orders``).
+
+    Chaque item reçoit une référence ``order`` (id, date, payer) — même
+    structure pour ``get_membership_items`` (synchro adhésions) et
+    ``get_form_orders`` (import tombola, spec P4 R4.2).
+    """
+    flat_items: list[dict] = []
+    pagination = raw.get("pagination", {})
+    for order_data in raw.get("data", []):
+        order_ref = {
+            "id": order_data["id"],
+            "date": order_data["date"],
+            "payer": order_data.get("payer", {}),
+        }
+        for item_data in order_data.get("items", []):
+            flat_items.append({**item_data, "order": order_ref})
+    return flat_items, pagination.get("totalPages", 1)
+
+
 # ---------------------------------------------------------------------------
 # HTTP client
 # ---------------------------------------------------------------------------
@@ -225,23 +274,64 @@ class HelloAssoClient:
             response.raise_for_status()
             raw = response.json()
 
-        # The HelloAsso API nests items inside each order object.
-        # Flatten them here so callers get a simple list.
-        flat_items: list[dict] = []
-        pagination = raw.get("pagination", {})
-
-        for order_data in raw.get("data", []):
-            order_ref = {
-                "id": order_data["id"],
-                "date": order_data["date"],
-                "payer": order_data.get("payer", {}),
-            }
-            for item_data in order_data.get("items", []):
-                flat_items.append({**item_data, "order": order_ref})
-
+        flat_items, total_pages = _flatten_orders(raw)
         return HelloAssoPage(
             data=[HelloAssoItem(**i) for i in flat_items],
+            totalPages=total_pages,
+        )
+
+    def get_forms(self, page_index: int = 1, page_size: int = 100) -> HelloAssoFormsPage:
+        """Fetch one page of the organization's forms (spec P4 R4.1 — discovery).
+
+        Liste paginée utilisée pour résoudre l'URL HelloAsso saisie par le
+        bureau en un formulaire (match ``url`` puis ``formSlug``).
+
+        Raises:
+            httpx.HTTPStatusError: On non-2xx API responses.
+        """
+        params: dict[str, int] = {"pageIndex": page_index, "pageSize": page_size}
+        url = f"{self._base_url}/organizations/{self._org_slug}/forms"
+
+        with httpx.Client(timeout=self.TIMEOUT) as client:
+            response = client.get(url, headers=self._auth_headers(), params=params)
+            response.raise_for_status()
+            raw = response.json()
+
+        pagination = raw.get("pagination", {})
+        return HelloAssoFormsPage(
+            data=[HelloAssoForm(**f) for f in raw.get("data", [])],
             totalPages=pagination.get("totalPages", 1),
+        )
+
+    def get_form_orders(
+        self,
+        form_type: str,
+        form_slug: str,
+        page_index: int = 1,
+        page_size: int = 100,
+    ) -> HelloAssoPage:
+        """Fetch one page of a form's orders (spec P4 R4.2).
+
+        Items aplatis sous leur commande (même forme que ``/orders``) ;
+        paramètres et conventions identiques à l'endpoint global.
+
+        Raises:
+            httpx.HTTPStatusError: On non-2xx API responses.
+        """
+        params: dict[str, int] = {"pageIndex": page_index, "pageSize": page_size}
+        url = (
+            f"{self._base_url}/organizations/{self._org_slug}/forms/{form_type}/{form_slug}/orders"
+        )
+
+        with httpx.Client(timeout=self.TIMEOUT) as client:
+            response = client.get(url, headers=self._auth_headers(), params=params)
+            response.raise_for_status()
+            raw = response.json()
+
+        flat_items, total_pages = _flatten_orders(raw)
+        return HelloAssoPage(
+            data=[HelloAssoItem(**i) for i in flat_items],
+            totalPages=total_pages,
         )
 
 
@@ -849,3 +939,164 @@ def _random_password() -> str:
     """
     alphabet = string.ascii_letters + string.digits + string.punctuation
     return "".join(secrets.choice(alphabet) for _ in range(20))
+
+
+# ---------------------------------------------------------------------------
+# Import des billets tombola (spec 2026-12-11-helloasso-p4-tombola R4)
+# ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class TombolaImportResult:
+    """Résumé d'un import manuel (R4.7) ; ``error`` ≠ None → import avorté, 0 billet."""
+
+    imported: int = 0
+    orders_already_imported: int = 0
+    skipped_items: int = 0
+    error: str | None = None
+
+
+def _resolve_tombola_form(client: HelloAssoClient, helloasso_url: str) -> HelloAssoForm | None:
+    """Résout l'URL saisie par le bureau en formulaire (spec P4 R4.1 / MD-3).
+
+    ``GET /forms`` paginé : correspondance exacte sur le champ ``url`` du
+    ``FormLightModel`` ; repli : ``formSlug`` = dernier segment de l'URL
+    collée (variante de saisie : segment seul, query absente…). Aucun
+    formulaire → ``None`` : l'appelant avorte l'import (0 billet).
+    """
+    path = urlsplit(helloasso_url).path.rstrip("/")
+    slug_fallback = path.rsplit("/", 1)[-1] if path else ""
+    fallback: HelloAssoForm | None = None
+    page_index = 1
+    while True:
+        page = client.get_forms(page_index=page_index)
+        for form in page.data:
+            if form.url and form.url == helloasso_url:
+                return form
+            if fallback is None and slug_fallback and form.form_slug == slug_fallback:
+                fallback = form
+        if page_index >= page.total_pages:
+            return fallback
+        page_index += 1
+
+
+def _import_tombola_items(tombola: Tombola, items: list[HelloAssoItem]) -> TombolaImportResult:
+    """Mappe les items HelloAsso en billets (R4.3–R4.5) — SANS commit.
+
+    Un ``TombolaTicket`` par item ``Processed`` (MD-2 : pas de ``quantity``
+    dans le schéma OrderItem → 1 item = 1 billet) ; ``ticket_number`` NULL
+    (MD-1 : numérotation via la route ``assign`` existante). Dédup au niveau
+    commande (R4.5) : une commande dont un billet porte déjà l'``order_ref``
+    est entièrement skippée (re-import idempotent). L'appelant committe
+    (transaction tout-ou-rien, R4.6).
+    """
+    orders_by_ref: dict[str, list[HelloAssoItem]] = {}
+    for item in items:
+        orders_by_ref.setdefault(str(item.order.id), []).append(item)
+
+    already = set(
+        db.session.scalars(
+            db.select(TombolaTicket.order_ref).where(
+                TombolaTicket.tombola_id == tombola.id,
+                TombolaTicket.order_ref.isnot(None),
+            )
+        ).all()
+    )
+
+    imported = 0
+    already_orders = 0
+    skipped = 0
+    for order_ref, order_items in orders_by_ref.items():
+        if order_ref in already:
+            already_orders += 1
+            continue
+        for item in order_items:
+            # MD-4 : même filtre que la synchro adhésions (state == "Processed").
+            if item.state != "Processed":
+                skipped += 1
+                continue
+            email = _resolve_item_email(item)
+            if not email:
+                # Ni bénéficiaire ni payeur avec e-mail — billet impossible (R4.4).
+                skipped += 1
+                continue
+            source = item.user or item.order.payer
+            db.session.add(
+                TombolaTicket(
+                    tombola_id=tombola.id,
+                    # Minuscules : la recherche publique normalise sa requête (routes.public).
+                    email=email.lower(),
+                    first_name=source.first_name,
+                    last_name=source.last_name,
+                    phone=None,
+                    ticket_number=None,
+                    order_ref=order_ref,
+                )
+            )
+            imported += 1
+    return TombolaImportResult(
+        imported=imported, orders_already_imported=already_orders, skipped_items=skipped
+    )
+
+
+def import_tombola_helloasso(tombola: Tombola, helloasso_url: str) -> TombolaImportResult:
+    """Importe manuellement les billets HelloAsso d'une tombola (spec P4 R4).
+
+    Action explicite du bureau (R6 : aucun webhook ni polling) : résolution
+    de l'URL en formulaire (``GET /forms``, R4.1), puis récupération de
+    toutes les commandes du formulaire (R4.2) et import des items
+    ``Processed`` (R4.3–R4.5, voir :func:`_import_tombola_items`).
+
+    Transaction tout-ou-rien (R4.6) : un seul commit à la fin ; erreur API
+    ou imprévue → rollback, 0 billet, ``error`` renseignée dans le résultat
+    (l'appelant affiche le flash).
+
+    Args:
+        tombola: La tombola courante (les billets portent ``tombola_id``).
+        helloasso_url: URL du formulaire telle que saisie par le bureau.
+
+    Returns:
+        :class:`TombolaImportResult` — compteurs du résumé flash (R4.7)
+        ou ``error`` (import avorté).
+    """
+    client = HelloAssoClient(
+        current_app.config.get("HELLOASSO_CLIENT_ID", ""),
+        current_app.config.get("HELLOASSO_CLIENT_SECRET", ""),
+        current_app.config.get("HELLOASSO_ORGANIZATION_SLUG", ""),
+        base_url=current_app.config.get("HELLOASSO_BASE_URL") or None,
+    )
+    try:
+        form = _resolve_tombola_form(client, helloasso_url)
+        if form is None:
+            return TombolaImportResult(
+                error=(
+                    "Aucun formulaire HelloAsso ne correspond à cette URL — "
+                    "import avorté, 0 billet créé."
+                )
+            )
+
+        items: list[HelloAssoItem] = []
+        page_index = 1
+        while True:
+            page = client.get_form_orders(form.form_type, form.form_slug, page_index=page_index)
+            items.extend(page.data)
+            if page_index >= page.total_pages:
+                break
+            page_index += 1
+
+        result = _import_tombola_items(tombola, items)
+        db.session.commit()
+        return result
+    except httpx.HTTPStatusError as exc:
+        db.session.rollback()
+        logger.error("HelloAsso API error (tombola %s) : %s", tombola.id, exc)
+        return TombolaImportResult(
+            error=(
+                f"Erreur API HelloAsso (HTTP {exc.response.status_code}) — "
+                "import avorté, 0 billet créé."
+            )
+        )
+    except Exception:
+        db.session.rollback()
+        logger.exception("Import HelloAsso tombola %s échoué", tombola.id)
+        return TombolaImportResult(error="Import HelloAsso échoué — import avorté, 0 billet créé.")
