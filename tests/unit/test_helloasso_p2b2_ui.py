@@ -491,3 +491,12 @@ class TestEntryPoint:
         body = bureau_client.get("/members/").data.decode()
         assert "Soutiens" in body
         assert 'href="/members/soutiens"' in body
+
+    def test_member_list_links_to_qualification(
+        self, app: Flask, bureau_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        response = bureau_client.get("/members/")
+        assert response.status_code == 200
+        body = response.data.decode()
+        assert 'href="/members/helloasso/qualification"' in body
+        assert "Qualification HelloAsso" in body

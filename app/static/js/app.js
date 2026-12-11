@@ -242,10 +242,20 @@ document.addEventListener('DOMContentLoaded', function () {
       var shown = 0;
       Array.prototype.forEach.call(list.children, function (item) {
         var match = !q || norm(item.textContent).indexOf(q) !== -1;
-        item.style.display = match ? '' : 'none';
+        if (match) {
+          item.style.removeProperty('display');
+        } else {
+          item.style.setProperty('display', 'none', 'important');
+        }
         if (match) shown += 1;
       });
-      if (empty) empty.style.display = (q && shown === 0) ? '' : 'none';
+      if (empty) {
+        if (q && shown === 0) {
+          empty.style.removeProperty('display');
+        } else {
+          empty.style.setProperty('display', 'none', 'important');
+        }
+      }
     }
     input.addEventListener('input', apply);
     apply();
