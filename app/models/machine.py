@@ -114,6 +114,26 @@ class Machine(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
         return next((i for i in self.installations if i.removed_at is None), None)
 
     @property
+    def last_transfer(self) -> tuple[MachineInstallation, MachineInstallation] | None:
+        """The latest move as ``(active, previous)`` installations, or None.
+
+        A move is cancellable when the active installation A is preceded by an
+        installation B closed on A's install date (``B.removed_at ==
+        A.installed_at``) — the signature ``install()`` writes on a move. No
+        date window (MD-1, spec 2026-12-11) : only the latest transfer
+        qualifies, so at most one pair is ever returned.
+        """
+        active = self.current_installation
+        if active is None:
+            return None
+        # installations est trié par installed_at.desc() : le premier match est
+        # le prédécesseur le plus récent (le dernier move).
+        for inst in self.installations:
+            if inst is not active and inst.removed_at == active.installed_at:
+                return active, inst
+        return None
+
+    @property
     def display_name(self) -> str:
         """Human-readable identifier: manufacturer + model."""
         return f"{self.manufacturer} — {self.model}"

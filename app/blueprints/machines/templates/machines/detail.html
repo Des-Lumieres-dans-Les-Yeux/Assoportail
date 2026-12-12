@@ -190,21 +190,33 @@
 {# Current installation — actions via the unified modal #}
 {% set can_machines = current_user.is_bureau or current_user.has_permission('machines') %}
 {% set can_move = current_user.is_bureau or current_user.has_permission('machines') or current_user.has_permission('centers') %}
+{% set last_transfer = machine.last_transfer %}
 <section aria-labelledby="install-heading" class="mb-4">
   <div class="d-flex justify-content-between align-items-center mb-2">
     <h2 class="h5 mb-0" id="install-heading">Installation en cours</h2>
-    {% if machine.status.value not in ("retired", "maintenance") and can_move %}
-    <button class="btn btn-{{ 'outline-secondary' if machine.current_installation else 'outline-primary' }} btn-sm"
-            type="button"
-            data-bs-toggle="modal" data-bs-target="#machineActionsModal"
-            data-ma-id="{{ machine.id }}" data-ma-name="{{ machine.display_name }}"
-            data-ma-tab="move">
-      {% if machine.current_installation %}
-      <i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>Déplacer / Retirer
-      {% else %}
-      <i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i>Installer
+    {% if can_move %}
+    <div class="d-flex gap-2">
+      {% if last_transfer %}
+      <button class="btn btn-outline-danger btn-sm"
+              type="button"
+              data-bs-toggle="modal" data-bs-target="#cancelTransferModal">
+        <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>Annuler le dernier transfert
+      </button>
       {% endif %}
-    </button>
+      {% if machine.status.value not in ("retired", "maintenance") %}
+      <button class="btn btn-{{ 'outline-secondary' if machine.current_installation else 'outline-primary' }} btn-sm"
+              type="button"
+              data-bs-toggle="modal" data-bs-target="#machineActionsModal"
+              data-ma-id="{{ machine.id }}" data-ma-name="{{ machine.display_name }}"
+              data-ma-tab="move">
+        {% if machine.current_installation %}
+        <i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>Déplacer / Retirer
+        {% else %}
+        <i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i>Installer
+        {% endif %}
+      </button>
+      {% endif %}
+    </div>
     {% endif %}
   </div>
 
@@ -234,6 +246,34 @@
   <p class="text-muted">Machine non installée actuellement.</p>
   {% endif %}
 </section>
+
+{# Modale — annulation du dernier transfert (spec 2026-12-11, MD-5) #}
+{% if can_move and last_transfer %}
+{% set transfer_active, transfer_previous = last_transfer %}
+<div class="modal fade" id="cancelTransferModal" tabindex="-1"
+     aria-labelledby="cancelTransferModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <form method="post" action="{{ url_for('machines.cancel_transfer', machine_id=machine.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="cancelTransferModalLabel">Annuler le dernier transfert ?</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
+        </div>
+        <div class="modal-body">
+          <p class="mb-2">La machine «&nbsp;{{ machine.display_name }}&nbsp;» sera renvoyée à son lieu précédent :</p>
+          <p class="fw-semibold mb-2">{{ transfer_previous.location_label }} — installée depuis le {{ transfer_previous.installed_at.strftime('%d/%m/%Y') }}</p>
+          <p class="text-muted small mb-0">Le transfert du {{ transfer_active.installed_at.strftime('%d/%m/%Y') }} vers «&nbsp;{{ transfer_active.location_label }}&nbsp;» sera annulé et les heures bénévoles saisies pour ce transfert seront retirées.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+          <button type="submit" class="btn btn-danger">Confirmer l'annulation</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 
 {# Installation history #}
 <section aria-labelledby="history-heading" class="mb-4">

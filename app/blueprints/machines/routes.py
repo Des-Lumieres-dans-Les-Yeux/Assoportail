@@ -504,6 +504,54 @@ def install(machine_id: int):
     return redirect(url_for("machines.detail", machine_id=machine_id))
 
 
+@bp.route("/<int:machine_id>/cancel-transfer", methods=["POST"])
+@any_permission_required(UserPermission.MACHINES, UserPermission.CENTERS)
+def cancel_transfer(machine_id: int):
+    """Cancel the last machine move (spec 2026-12-11, MD-1/MD-2).
+
+    Deletes the current installation A, reopens the previous installation B
+    (``removed_at`` back to None) and removes the volunteer hours logged for
+    the cancelled transfer. The target center's status is NOT reverted (MD-3).
+    Refuses with a warning flash when no move signature is found.
+    """
+    machine = db.session.get(
+        Machine,
+        machine_id,
+        options=[
+            selectinload(Machine.installations).selectinload(MachineInstallation.center),
+            selectinload(Machine.installations).selectinload(MachineInstallation.hosted_by),
+        ],
+    )
+    if machine is None:
+        abort(404)
+
+    transfer = machine.last_transfer
+    if transfer is None:
+        flash("Aucun transfert à annuler.", "warning")
+        return redirect(url_for("machines.detail", machine_id=machine_id))
+
+    active, previous = transfer
+    # La FK machine_installation_id est ON DELETE SET NULL : les crédits du
+    # transfert annulé doivent être supprimés explicitement, sinon ils
+    # survivraient à la suppression de A (heures bénévoles toujours comptées).
+    for credit in db.session.scalars(
+        db.select(VolunteerCredit).where(VolunteerCredit.machine_installation_id == active.id)
+    ).all():
+        db.session.delete(credit)
+    db.session.delete(active)
+    # Flush avant la réouverture de B : sans quoi l'UPDATE partirait avant le
+    # DELETE et violerait l'index partiel uq_machine_active_installation.
+    db.session.flush()
+    previous.removed_at = None
+    db.session.commit()
+
+    flash(f"Transfert annulé — machine renvoyée à {previous.location_label}.", "success")
+    next_url = safe_local_path(request.form.get("_next"))
+    if next_url:
+        return redirect(next_url)
+    return redirect(url_for("machines.detail", machine_id=machine_id))
+
+
 @bp.route("/<int:machine_id>/installations/<int:inst_id>/remove", methods=["POST"])
 @any_permission_required(UserPermission.MACHINES, UserPermission.CENTERS)
 def remove_installation(machine_id: int, inst_id: int):
