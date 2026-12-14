@@ -45,48 +45,38 @@ class TestSoutienRole:
         )
 
 
-def _user(role: UserRole, permissions: list[str] | None = None) -> User:
-    """User désattaché (pas de session) — seul ``has_permission`` est testé."""
-    user = User(
+def _user(role: UserRole) -> User:
+    """User désattaché (pas de session) — seul ``has_permission`` est testé.
+
+    Hors contexte d'application, les droits d'un rôle sont ses droits par
+    défaut (aucune matrice enregistrée à lire).
+    """
+    return User(
         email="role@test.example",
         first_name="Test",
         last_name="Role",
         role=role,
     )
-    user.permissions = permissions if permissions is not None else []
-    return user
 
 
 class TestHasPermission:
-    """``has_permission`` : soutien refusé partout, bureau partout."""
+    """``has_permission`` : droits du rôle (2026-12-14 : plus de liste par compte)."""
 
-    def test_soutien_has_no_permission_at_all(self) -> None:
-        """Soutien (permissions vides) → False sur les 12 droits granulaires."""
+    def test_soutien_has_no_permission_by_default(self) -> None:
         soutien = _user(UserRole.SOUTIEN)
-        assert soutien.permissions == []
+        assert soutien.effective_permissions == []
         for permission in UserPermission:
             assert soutien.has_permission(permission) is False, permission.value
-
-    def test_soutien_has_no_permission_even_with_stale_list(self) -> None:
-        """Liste résiduelle improbable : le soutien ne contourne rien via
-        ``has_permission`` — la règle serveur (formulaire) force la liste vide,
-        mais ici on vérifie la lecture brute d'une liste non vide."""
-        soutien = _user(UserRole.SOUTIEN, ["events"])
-        # Pas un contournement RBAC : ``has_permission`` lit la liste — le
-        # forçage vide est une règle des formulaires (R2), testée ailleurs.
-        assert soutien.has_permission(UserPermission.EVENTS) is True
-        assert soutien.has_permission(UserPermission.TREASURY) is False
 
     def test_bureau_has_every_permission(self) -> None:
         bureau = _user(UserRole.BUREAU)
         for permission in UserPermission:
             assert bureau.has_permission(permission) is True, permission.value
 
-    def test_member_explicit_list_only(self) -> None:
-        """Non-régression : membre → liste explicite (inchangé)."""
-        member = _user(UserRole.MEMBER, ["events", "social"])
+    def test_member_has_member_defaults(self) -> None:
+        member = _user(UserRole.MEMBER)
+        assert set(member.effective_permissions) == set(MEMBER_DEFAULT_PERMISSIONS)
         assert member.has_permission(UserPermission.EVENTS) is True
-        assert member.has_permission(UserPermission.SOCIAL) is True
         assert member.has_permission(UserPermission.TREASURY) is False
         assert member.has_permission(UserPermission.MEMBERS) is False
 

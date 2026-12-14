@@ -12,6 +12,7 @@ from app.extensions import db as _db
 from app.models.api_token import ApiToken
 from app.models.event import Event, EventSlot, EventStatus
 from app.models.user import User, UserPermission, UserRole
+from tests.conftest import set_role_permissions
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -24,7 +25,17 @@ def _create_user_with_perms(
     permissions: list[str],
     role: UserRole = UserRole.MEMBER,
 ) -> int:
-    """Crée un User actif avec les permissions données et retourne son id."""
+    """Crée un User actif ayant exactement les catégories données.
+
+    Les droits viennent du rôle : sans catégorie → rôle soutien (aucun droit
+    par défaut) ; avec des catégories → membre actif, matrice du rôle réglée
+    sur ces catégories. Le bureau a tout.
+    """
+    if role == UserRole.MEMBER:
+        if permissions:
+            set_role_permissions(app, UserRole.MEMBER, permissions)
+        else:
+            role = UserRole.SOUTIEN
     with app.app_context():
         user = User(
             email=email,
@@ -33,7 +44,6 @@ def _create_user_with_perms(
             role=role,
             is_active=True,
             must_change_password=False,
-            permissions=permissions,
         )
         user.set_password("motdepasse123")
         _db.session.add(user)

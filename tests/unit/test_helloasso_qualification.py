@@ -87,7 +87,6 @@ def _make_user(
     role: UserRole = UserRole.MEMBER,
     *,
     is_active: bool = True,
-    permissions: list[str] | None = None,
 ) -> int:
     with app.app_context():
         user = User(
@@ -99,7 +98,6 @@ def _make_user(
             must_change_password=False,
         )
         user.set_password("motdepasse123")
-        user.permissions = permissions if permissions is not None else []
         _db.session.add(user)
         _db.session.commit()
         return user.id
@@ -280,7 +278,6 @@ class TestQualifyExistingUser:
             app,
             "claire.fontaine@exemple.fr",
             UserRole.MEMBER,
-            permissions=["events"],
         )
         _make_pending(app, item_id=7201, order_id="9101")
 
@@ -304,7 +301,6 @@ class TestQualifyExistingUser:
             user = _db.session.get(User, uid)
             assert user is not None
             assert user.role == UserRole.MEMBER
-            assert sorted(user.permissions) == ["events"]
         # Audit : statut qualified, item sorti de la liste.
         pending = _get_pending(app, 7201)
         assert pending is not None
@@ -364,7 +360,7 @@ class TestQualifyCreateNewMember:
             ).scalar_one()
             assert user.is_active is False
             assert user.role == UserRole.SOUTIEN
-            assert user.permissions == []
+            assert user.effective_permissions == []
             assert user.must_change_password is True
             assert user.password_hash  # mot de passe aléatoire (flux reset)
         (membership,) = _memberships_for_item(app, 7201)
@@ -376,7 +372,7 @@ class TestQualifyCreateNewMember:
     def test_create_member_role_gets_member_default_permissions(
         self, app: Flask, bureau_client: FlaskClient
     ) -> None:
-        """Rôle membre créé depuis le panel → MEMBER_DEFAULT_PERMISSIONS."""
+        """Rôle membre créé depuis le panel → droits du rôle membre actif."""
         _make_pending(app)
         bureau_client.post(
             f"{QUALIFY_URL}/7201/qualify",
@@ -388,7 +384,7 @@ class TestQualifyCreateNewMember:
                 _db.select(User).filter_by(email="nouveau.membre@test.example")
             ).scalar_one()
             assert user.role == UserRole.MEMBER
-            assert set(user.permissions) == set(MEMBER_DEFAULT_PERMISSIONS)
+            assert set(user.effective_permissions) == set(MEMBER_DEFAULT_PERMISSIONS)
 
     def test_create_active_account_queues_activation(
         self,

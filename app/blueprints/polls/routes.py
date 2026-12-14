@@ -8,15 +8,16 @@ import uuid
 from datetime import UTC, datetime
 
 from flask import abort, current_app, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask_login import current_user
 from sqlalchemy.orm import selectinload
 
 from app.blueprints.polls import bp
 from app.blueprints.polls.forms import PollForm, VoteForm
-from app.decorators import bureau_required
+from app.decorators import bureau_required, permission_required
 from app.extensions import db
 from app.models.document import Document, DocumentType
 from app.models.poll import Poll, PollOption, PollVote
+from app.models.user import UserPermission
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +138,7 @@ def _parse_deadline(raw: str) -> datetime | None:
 
 
 @bp.route("/")
-@login_required
+@permission_required(UserPermission.POLLS)
 def list_polls():
     stmt = (
         db.select(Poll)
@@ -158,7 +159,7 @@ def list_polls():
 
 
 @bp.route("/<int:poll_id>")
-@login_required
+@permission_required(UserPermission.POLLS)
 def detail(poll_id: int):
     poll = _load_poll(poll_id)
     vote_form = VoteForm()
@@ -177,7 +178,7 @@ def detail(poll_id: int):
 
 
 @bp.route("/<int:poll_id>/vote", methods=["POST"])
-@login_required
+@permission_required(UserPermission.POLLS)
 def vote(poll_id: int):
     poll = _load_poll(poll_id)
     vote_form = VoteForm()

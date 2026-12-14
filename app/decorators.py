@@ -33,6 +33,7 @@ def bureau_required(f: Callable) -> Callable:
             abort(403)
         return f(*args, **kwargs)
 
+    decorated._access_controlled = True  # type: ignore[attr-defined]
     return decorated
 
 
@@ -51,6 +52,7 @@ def permission_required(permission: UserPermission) -> Callable:
                 abort(403)
             return f(*args, **kwargs)
 
+        decorated._access_controlled = True  # type: ignore[attr-defined]
         return decorated
 
     return decorator
@@ -75,6 +77,7 @@ def any_permission_required(*permissions: UserPermission) -> Callable:
                 abort(403)
             return f(*args, **kwargs)
 
+        decorated._access_controlled = True  # type: ignore[attr-defined]
         return decorated
 
     return decorator
@@ -98,6 +101,19 @@ def view_requires_login(view: Callable | None) -> bool:
     while fn is not None and id(fn) not in seen:
         seen.add(id(fn))
         if getattr(fn, "__code__", None) is _LOGIN_REQUIRED_CODE:
+            return True
+        fn = getattr(fn, "__wrapped__", None)
+    return False
+
+
+def view_is_access_controlled(view: Callable | None) -> bool:
+    """True quand *view* passe par ``bureau_required``, ``permission_required``
+    ou ``any_permission_required`` (droit vérifié, pas seulement la connexion)."""
+    seen: set[int] = set()
+    fn = view
+    while fn is not None and id(fn) not in seen:
+        seen.add(id(fn))
+        if getattr(fn, "_access_controlled", False):
             return True
         fn = getattr(fn, "__wrapped__", None)
     return False

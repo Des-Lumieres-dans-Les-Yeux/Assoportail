@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import bcrypt
 from flask_login import UserMixin
-from sqlalchemy import JSON, Boolean, DateTime, Enum, Integer, String
+from sqlalchemy import Boolean, DateTime, Enum, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import db
@@ -126,7 +126,6 @@ class User(UserMixin, db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metac
     totp_secret_encrypted: Mapped[str | None] = mapped_column(
         "totp_secret", String(256), nullable=True, default=None
     )
-    permissions: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -266,21 +265,24 @@ class User(UserMixin, db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metac
         return self.role == UserRole.SOUTIEN
 
     def has_permission(self, permission: str | UserPermission) -> bool:
-        """Check if the user has a specific granular permission.
+        """True si le rôle du compte donne accès à la catégorie *permission*.
 
-        Bureau members have all permissions by default.
-        Active members have only explicitly granted permissions.
-
-        Args:
-            permission: The permission name or UserPermission member.
-
-        Returns:
-            True if access is granted, False otherwise.
+        Les droits sont ceux du rôle (page « Droits par rôle », gérée par le
+        bureau) : le bureau a tout, membre actif et membre soutien ont les
+        catégories cochées pour leur rôle.
         """
-        if self.is_bureau:
-            return True
+        from app.models.role_permission import permissions_for_role
+
         perm_val = permission.value if isinstance(permission, UserPermission) else permission
-        return perm_val in (self.permissions or [])
+        return perm_val in permissions_for_role(self.role)
+
+    @property
+    def effective_permissions(self) -> list[str]:
+        """Catégories accordées au compte par son rôle (ordre de l'enum)."""
+        from app.models.role_permission import permissions_for_role
+
+        granted = permissions_for_role(self.role)
+        return [p.value for p in UserPermission if p.value in granted]
 
     def __repr__(self) -> str:
         return f"<User {self.email} role={self.role.value}>"

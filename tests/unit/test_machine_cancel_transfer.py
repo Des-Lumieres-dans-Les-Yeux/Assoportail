@@ -15,8 +15,9 @@ from flask.testing import FlaskClient
 from app.extensions import db as _db
 from app.models.center import Center, CenterStatus
 from app.models.machine import Machine, MachineInstallation, MachineStatus
-from app.models.user import User, UserRole
+from app.models.user import MEMBER_DEFAULT_PERMISSIONS, User, UserRole
 from app.models.volunteer_credit import VolunteerCredit, VolunteerCreditSource
+from tests.conftest import set_role_permissions
 
 # ---------------------------------------------------------------------------
 # Helpers (même pattern que tests/unit/test_machines.py)
@@ -24,7 +25,8 @@ from app.models.volunteer_credit import VolunteerCredit, VolunteerCreditSource
 
 
 def _make_member_client(app: Flask, permissions: list[str] | None = None) -> FlaskClient:
-    """A logged-in member client with the given granular permissions."""
+    """A logged-in member client; the member role gets exactly *permissions*."""
+    set_role_permissions(app, UserRole.MEMBER, permissions or [])
     with app.app_context():
         user = User(
             email="tech-cancel-transfer@test.com",
@@ -33,7 +35,6 @@ def _make_member_client(app: Flask, permissions: list[str] | None = None) -> Fla
             role=UserRole.MEMBER,
             is_active=True,
             must_change_password=False,
-            permissions=permissions or [],
         )
         user.set_password("motdepasse123")
         _db.session.add(user)
@@ -300,7 +301,11 @@ class TestCancelTransferRoute:
 
 class TestCancelTransferPermissions:
     def test_plain_member_is_forbidden(self, app: Flask, auth_client: FlaskClient) -> None:
+        """Membre dont le rôle n'a ni « machines » ni « centres »."""
         mid, _, _ = _cancellable_transfer(app)
+        set_role_permissions(
+            app, UserRole.MEMBER, set(MEMBER_DEFAULT_PERMISSIONS) - {"machines", "centers"}
+        )
         response = auth_client.post(f"/machines/{mid}/cancel-transfer")
         assert response.status_code == 403
 
@@ -403,10 +408,15 @@ class TestCancelTransferTemplate:
     def test_button_absent_without_move_permission(
         self, app: Flask, auth_client: FlaskClient
     ) -> None:
-        """MD-5 : le bouton exige can_move même si le transfert est annulable."""
+        """Sans « machines » ni « centres », la fiche elle-même est refusée
+        (droits par rôle) : le bouton n'est jamais affiché."""
         mid, _, _ = _cancellable_transfer(app)
-        body = auth_client.get(f"/machines/{mid}").data.decode()
-        assert "Annuler le dernier transfert" not in body
+        set_role_permissions(
+            app, UserRole.MEMBER, set(MEMBER_DEFAULT_PERMISSIONS) - {"machines", "centers"}
+        )
+        response = auth_client.get(f"/machines/{mid}")
+        assert response.status_code == 403
+        assert "Annuler le dernier transfert" not in response.data.decode()
 
     def test_modal_names_machine_and_previous_location(
         self, app: Flask, bureau_client: FlaskClient

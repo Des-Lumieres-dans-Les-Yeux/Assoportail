@@ -9,18 +9,14 @@ from wtforms import (
     DateField,
     DecimalField,
     SelectField,
-    SelectMultipleField,
     StringField,
     TextAreaField,
-    widgets,
 )
 from wtforms.validators import DataRequired, Email, Length, NumberRange, Optional, ValidationError
 
 from app.models.user import (
-    MEMBER_DEFAULT_PERMISSIONS,
     USER_ROLE_LABELS,
     UserGender,
-    UserPermission,
     UserRole,
 )
 
@@ -36,14 +32,6 @@ _GENDER_CHOICES = [
     (UserGender.FEMALE.value, "Femme"),
     (UserGender.OTHER.value, "Autre"),
 ]
-_PERMISSION_CHOICES = [(p.value, p.value.capitalize()) for p in UserPermission]
-
-
-class MultiCheckboxField(SelectMultipleField):
-    """A multiple-select, except it displays a list of checkboxes."""
-
-    widget = widgets.ListWidget(prefix_label=False)
-    option_widget = widgets.CheckboxInput()
 
 
 class MemberCreateForm(FlaskForm):
@@ -81,11 +69,6 @@ class MemberCreateForm(FlaskForm):
     )
     phone = StringField("Téléphone", validators=[Optional(), Length(max=30)])
     address = StringField("Adresse postale", validators=[Optional(), Length(max=255)])
-    permissions = MultiCheckboxField(
-        "Permissions (pour les membres)",
-        choices=_PERMISSION_CHOICES,
-        default=list(MEMBER_DEFAULT_PERMISSIONS),
-    )
 
 
 class MemberEditForm(FlaskForm):
@@ -111,10 +94,6 @@ class MemberEditForm(FlaskForm):
     gender = SelectField("Genre", choices=_GENDER_CHOICES)
     phone = StringField("Téléphone", validators=[Optional(), Length(max=30)])
     address = StringField("Adresse postale", validators=[Optional(), Length(max=255)])
-    permissions = MultiCheckboxField(
-        "Permissions (pour les membres)",
-        choices=_PERMISSION_CHOICES,
-    )
     is_active = BooleanField("Compte actif")
 
 
@@ -250,3 +229,8 @@ class ApiTokenCreateForm(FlaskForm):
 
 class ApiTokenRevokeForm(FlaskForm):
     """CSRF-only confirmation form for token revocation."""
+
+
+class RolePermissionsForm(FlaskForm):
+    """Matrice « Droits par rôle » : CSRF seul, les cases sont lues dans
+    ``request.form`` (``perm-<rôle>-<catégorie>``)."""

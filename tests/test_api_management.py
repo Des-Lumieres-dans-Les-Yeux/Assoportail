@@ -16,6 +16,7 @@ from app.models.event import (
     VolunteerSlotAvailability,
 )
 from app.models.user import User, UserPermission, UserRole
+from tests.conftest import set_role_permissions
 
 
 @pytest.fixture
@@ -52,6 +53,8 @@ def auth_headers(app: Flask):
 
     def _make(role: str = "bureau") -> dict:
         role_enum = UserRole.BUREAU if role == "bureau" else UserRole.MEMBER
+        if role_enum == UserRole.MEMBER:
+            set_role_permissions(app, UserRole.MEMBER, [UserPermission.EVENTS.value])
         with app.app_context():
             user = User(
                 email=f"api_management_{role}_{uuid4().hex[:8]}@test.com",
@@ -60,7 +63,6 @@ def auth_headers(app: Flask):
                 role=role_enum,
                 is_active=True,
                 must_change_password=False,
-                permissions=[UserPermission.EVENTS.value],
             )
             user.set_password("motdepasse123")
             _db.session.add(user)

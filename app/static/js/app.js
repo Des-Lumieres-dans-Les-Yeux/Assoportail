@@ -337,48 +337,6 @@ document.addEventListener('DOMContentLoaded', function () {
 }());
 
 // ---------------------------------------------------------------------------
-// Member form — role select toggles the permissions section
-// Triggered by [data-permission-toggle] on the <select>
-// ---------------------------------------------------------------------------
-(function () {
-  var roleSelect = document.querySelector('[data-permission-toggle]');
-  if (!roleSelect) return;
-  var section = document.getElementById('permissions-section');
-  if (!section) return;
-  var note = document.getElementById('soutien-note');
-  var checkboxes = section.querySelectorAll('input[type="checkbox"]');
-  // Source of truth is server-side (models/user.py), rendered as JSON in the
-  // section's data attribute; the hardcoded list below is only a fallback.
-  var memberExcluded = ['treasury', 'members', 'mailing'];
-  var excludedJson = section.getAttribute('data-member-excluded');
-  if (excludedJson) {
-    try {
-      memberExcluded = JSON.parse(excludedJson);
-    } catch (e) {
-      /* keep the fallback list */
-    }
-  }
-
-  roleSelect.addEventListener('change', function () {
-    if (roleSelect.value === 'bureau') {
-      section.classList.add('d-none');
-      checkboxes.forEach(function (cb) { cb.checked = true; });
-    } else if (roleSelect.value === 'soutien') {
-      // RBAC 2026-12-10 R2 : soutien → aucune permission (le serveur force
-      // la liste vide à la soumission ; on décoche pour la cohérence).
-      section.classList.add('d-none');
-      checkboxes.forEach(function (cb) { cb.checked = false; });
-    } else {
-      section.classList.remove('d-none');
-      checkboxes.forEach(function (cb) {
-        cb.checked = memberExcluded.indexOf(cb.value) === -1;
-      });
-    }
-    if (note) note.classList.toggle('d-none', roleSelect.value !== 'soutien');
-  });
-}());
-
-// ---------------------------------------------------------------------------
 // Web Push — subscribe to push notifications
 // Shows a bell icon in the navbar for logged-in users who haven't subscribed.
 // ---------------------------------------------------------------------------

@@ -16,7 +16,8 @@ from app.models.center import (
     InstallationRequest,
 )
 from app.models.mailing import MailingCampaign, MailingRecipient, RecipientStatus
-from app.models.user import User, UserRole
+from app.models.user import MEMBER_DEFAULT_PERMISSIONS, User, UserRole
+from tests.conftest import set_role_permissions
 
 
 def _captcha_data(app: Flask, a: int = 4, b: int = 3) -> dict:
@@ -112,7 +113,9 @@ class TestInstallationRequestPublic:
 
 
 class TestInstallationRequestAdmin:
-    def test_member_cannot_view_requests(self, auth_client: FlaskClient) -> None:
+    def test_member_cannot_view_requests(self, app: Flask, auth_client: FlaskClient) -> None:
+        """Membre dont le rôle n'a pas « centres »."""
+        set_role_permissions(app, UserRole.MEMBER, set(MEMBER_DEFAULT_PERMISSIONS) - {"centers"})
         response = auth_client.get("/centers/requests")
         assert response.status_code == 403
 

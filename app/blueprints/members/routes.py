@@ -31,10 +31,6 @@ from app.models.helloasso import (
 from app.models.member import Membership, MembershipSource
 from app.models.task import Task, TaskStatus
 from app.models.user import (
-    BUREAU_DEFAULT_PERMISSIONS,
-    MEMBER_DEFAULT_PERMISSIONS,
-    MEMBER_EXCLUDED_PERMISSIONS,
-    SOUTIEN_DEFAULT_PERMISSIONS,
     USER_ROLE_LABELS,
     User,
     UserGender,
@@ -432,9 +428,6 @@ def import_csv():
             role=UserRole(row["role"]),
             is_active=True,
             must_change_password=True,
-            permissions=list(MEMBER_DEFAULT_PERMISSIONS)
-            if row["role"] == "member"
-            else list(BUREAU_DEFAULT_PERMISSIONS),
         )
         pending.append(user)
         existing_emails.add(row["email"])
@@ -604,14 +597,8 @@ def create():
             # core.py:215) ; les stubs élargissent vers tuple[()].
             cast("list[str]", form.email.errors).append("Cette adresse email est déjà utilisée.")
         else:
-            # RBAC 2026-12-10 R2 : rôle soutien → permissions FORCÉES vides
-            # côté serveur (la soumission du formulaire est ignorée).
+            # Les droits viennent du rôle (page « Droits par rôle »).
             role = UserRole(form.role.data)
-            permissions = (
-                list(SOUTIEN_DEFAULT_PERMISSIONS)
-                if role == UserRole.SOUTIEN
-                else cast("list[str]", form.permissions.data or [])
-            )
             user = User(
                 email=email,
                 first_name=form.first_name.data.strip(),
@@ -622,7 +609,6 @@ def create():
                 address=(form.address.data or "").strip() or None,
                 is_active=True,
                 must_change_password=True,
-                permissions=permissions,
             )
             # MD-1: the bureau sets no password — unusable random hash until
             # the member chooses one via the activation link.
@@ -656,7 +642,6 @@ def create():
         "members/form.html",
         form=form,
         title="Nouveau membre",
-        member_excluded=sorted(MEMBER_EXCLUDED_PERMISSIONS),
     )
 
 
@@ -691,7 +676,6 @@ def edit(user_id: int):
                     form=form,
                     title="Modifier le membre",
                     member=user,
-                    member_excluded=sorted(MEMBER_EXCLUDED_PERMISSIONS),
                 )
 
         user.first_name = form.first_name.data.strip()
@@ -707,14 +691,6 @@ def edit(user_id: int):
         user.phone = (form.phone.data or "").strip() or None
         user.address = (form.address.data or "").strip() or None
         user.is_active = form.is_active.data
-        # RBAC 2026-12-10 R2 : rôle soutien → permissions FORCÉES vides côté
-        # serveur ; MultiCheckboxField → list[str] à l'exécution (le membre
-        # « str » du stub est du bruit).
-        user.permissions = (
-            list(SOUTIEN_DEFAULT_PERMISSIONS)
-            if user.role == UserRole.SOUTIEN
-            else cast("list[str]", form.permissions.data or [])
-        )
         db.session.commit()
         flash("Profil mis à jour.", "success")
         return redirect(url_for("members.detail", user_id=user.id))
@@ -724,7 +700,6 @@ def edit(user_id: int):
         form=form,
         title="Modifier le membre",
         member=user,
-        member_excluded=sorted(MEMBER_EXCLUDED_PERMISSIONS),
     )
 
 
@@ -858,6 +833,64 @@ def add_helloasso_membership(user_id: int):
 # HelloAsso soutiens, qualification & portal settings — bureau only
 # (spec P2b-2 ; section soutiens remplacée par spec 2026-12-10-rbac-soutiens R4)
 # ---------------------------------------------------------------------------
+
+
+@bp.route("/droits", methods=["GET", "POST"])
+@bureau_required
+def role_permissions():
+    """Droits par rôle : catégories accessibles aux membres actifs et soutiens.
+
+    Le bureau a toujours tout (colonne affichée, non modifiable). Les
+    catégories dont toutes les pages sont réservées au bureau (membres,
+    trésorerie, mailing) ne sont pas réglables.
+    """
+    from app.blueprints.members.forms import RolePermissionsForm
+    from app.models.role_permission import (
+        BUREAU_ONLY_PERMISSIONS,
+        CONFIGURABLE_ROLES,
+        EDITABLE_PERMISSIONS,
+        PERMISSION_LABELS,
+        RolePermission,
+        permissions_for_role,
+        save_role_permissions,
+    )
+
+    form = RolePermissionsForm()
+    if form.validate_on_submit():
+        matrix = {
+            role.value: {
+                perm
+                for perm in EDITABLE_PERMISSIONS
+                if request.form.get(f"perm-{role.value}-{perm}") == "on"
+            }
+            for role in CONFIGURABLE_ROLES
+        }
+        save_role_permissions(matrix, updated_by_id=current_user.id)
+        db.session.commit()
+        flash("Droits par rôle enregistrés.", "success")
+        return redirect(url_for("members.role_permissions"))
+
+    rows = db.session.scalars(db.select(RolePermission)).all()
+    last_update = max(rows, key=lambda r: r.updated_at, default=None)
+    role_counts = dict(
+        db.session.execute(
+            db.select(User.role, db.func.count(User.id))
+            .where(User.is_active.is_(True))
+            .group_by(User.role)
+        ).all()
+    )
+    return render_template(
+        "members/role_permissions.html",
+        form=form,
+        roles=CONFIGURABLE_ROLES,
+        role_labels=USER_ROLE_LABELS,
+        role_counts=role_counts,
+        editable=EDITABLE_PERMISSIONS,
+        bureau_only=[p for p in PERMISSION_LABELS if p in BUREAU_ONLY_PERMISSIONS],
+        labels=PERMISSION_LABELS,
+        granted={role.value: permissions_for_role(role) for role in CONFIGURABLE_ROLES},
+        last_update=last_update,
+    )
 
 
 @bp.route("/soutiens")
@@ -1012,7 +1045,7 @@ def _qualify_new_member(item: HelloAssoPendingItem) -> None:
     (``queue_activation_email``) ; échec de la file → AUCUN compte créé
     (même garde que ``members.create``). Décoché → compte en attente,
     mot de passe aléatoire inutilisable, aucun email.
-    Rôle soutien → permissions forcées vides (RBAC R2).
+    Les droits viennent du rôle (page « Droits par rôle »).
     """
     import secrets
 
@@ -1042,11 +1075,6 @@ def _qualify_new_member(item: HelloAssoPendingItem) -> None:
         role=role,
         is_active=is_active,
         must_change_password=True,
-        permissions=(
-            list(SOUTIEN_DEFAULT_PERMISSIONS)
-            if role == UserRole.SOUTIEN
-            else list(MEMBER_DEFAULT_PERMISSIONS)
-        ),
     )
     user.set_password(secrets.token_urlsafe(32))
     if is_active:

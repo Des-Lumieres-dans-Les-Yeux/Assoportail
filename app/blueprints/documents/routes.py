@@ -22,7 +22,7 @@ from werkzeug.utils import secure_filename
 
 from app.blueprints.documents import bp
 from app.blueprints.documents.forms import DocumentUploadForm
-from app.decorators import bureau_required
+from app.decorators import bureau_required, permission_required
 from app.extensions import db, limiter
 from app.models.document import (
     Document,
@@ -35,6 +35,7 @@ from app.models.document import (
     maintenance_documents,
     meeting_documents,
 )
+from app.models.user import UserPermission
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ _ENTITY_MAP = {
 
 
 @bp.route("/")
-@login_required
+@permission_required(UserPermission.DOCUMENTS)
 def gallery():
     """Render the document gallery."""
     from app.models.event import Event
@@ -310,7 +311,7 @@ def _process_media_upload(
 
 
 @bp.route("/upload-media", methods=["POST"])
-@login_required
+@permission_required(UserPermission.EVENTS)
 @limiter.limit("20 per hour")
 def upload_media():
     """Permet à tout membre d'uploader une photo ou vidéo attachée à un événement."""
@@ -359,7 +360,7 @@ def upload_media():
 
 
 @bp.route("/upload-gallery-media", methods=["POST"])
-@login_required
+@permission_required(UserPermission.DOCUMENTS)
 @limiter.limit("20 per hour")
 def upload_gallery_media():
     """Permet à tout membre d'uploader des photos/vidéos depuis la galerie.

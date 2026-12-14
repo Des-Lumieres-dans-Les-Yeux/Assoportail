@@ -70,7 +70,7 @@
               </a>
             </li>
             {% endif %}
-            {% if not current_user.is_soutien %}
+            {% if current_user.has_permission('documents') %}
             <li class="nav-item">
               <a class="nav-link {% if request.blueprint == 'documents' %}active" aria-current="page{% endif %}"
                 href="{{ url_for('documents.gallery') }}">

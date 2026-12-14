@@ -306,7 +306,7 @@ class TestSinglePathRoles:
         assert user is not None
         assert user.role == UserRole.SOUTIEN
         assert user.is_active is False  # compte en attente — le bureau valide
-        assert user.permissions == []
+        assert user.effective_permissions == []
         assert set(SOUTIEN_DEFAULT_PERMISSIONS) == set()
         (membership,) = _memberships(app)
         assert membership.user_id == user.id
@@ -336,7 +336,7 @@ class TestSinglePathRoles:
         user = _query_user(app, "soutien@exemple.fr")
         assert user is not None
         assert user.role == UserRole.MEMBER
-        assert set(user.permissions) == set(MEMBER_DEFAULT_PERMISSIONS)
+        assert set(user.effective_permissions) == set(MEMBER_DEFAULT_PERMISSIONS)
         assert _count(app, Membership) == 1
 
     def test_existing_user_role_is_not_modified(

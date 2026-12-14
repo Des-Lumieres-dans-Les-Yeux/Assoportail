@@ -3,7 +3,7 @@
 from datetime import UTC
 
 from flask import abort, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask_login import current_user
 from sqlalchemy.orm import selectinload
 
 from app.blueprints.meetings import bp
@@ -13,11 +13,11 @@ from app.blueprints.meetings.forms import (
     LinkTaskForm,
     MeetingForm,
 )
-from app.decorators import bureau_required
+from app.decorators import bureau_required, permission_required
 from app.extensions import db
 from app.models.meeting import Meeting
 from app.models.task import Task, TaskPriority, TaskSource, TaskStatus
-from app.models.user import User
+from app.models.user import User, UserPermission
 
 # ---------------------------------------------------------------------------
 # Meeting list
@@ -25,7 +25,7 @@ from app.models.user import User
 
 
 @bp.route("/")
-@login_required
+@permission_required(UserPermission.MEETINGS)
 def list_meetings():
     """Render the list of all meetings, newest first."""
     meetings = db.session.scalars(
@@ -40,7 +40,7 @@ def list_meetings():
 
 
 @bp.route("/<int:meeting_id>")
-@login_required
+@permission_required(UserPermission.MEETINGS)
 def detail(meeting_id: int):
     """Render the detail page for a meeting."""
     meeting = db.session.get(

@@ -9,7 +9,8 @@ from flask.testing import FlaskClient
 from app.extensions import db as _db
 from app.models.center import Center, CenterStatus
 from app.models.machine import Machine, MachineInstallation, MachineStatus, MaintenanceRecord
-from app.models.user import User, UserRole
+from app.models.user import MEMBER_DEFAULT_PERMISSIONS, User, UserRole
+from tests.conftest import set_role_permissions
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -17,7 +18,8 @@ from app.models.user import User, UserRole
 
 
 def _make_member_client(app: Flask, permissions: list[str] | None = None) -> FlaskClient:
-    """A logged-in member client with the given granular permissions."""
+    """A logged-in member client; the member role gets exactly *permissions*."""
+    set_role_permissions(app, UserRole.MEMBER, permissions or [])
     with app.app_context():
         user = User(
             email="technicien@test.com",
@@ -26,7 +28,6 @@ def _make_member_client(app: Flask, permissions: list[str] | None = None) -> Fla
             role=UserRole.MEMBER,
             is_active=True,
             must_change_password=False,
-            permissions=permissions or [],
         )
         user.set_password("motdepasse123")
         _db.session.add(user)
@@ -430,6 +431,7 @@ class TestMaintenanceRecords:
 
     def test_member_cannot_add_maintenance(self, app: Flask, auth_client: FlaskClient) -> None:
         mid = _make_machine(app)
+        set_role_permissions(app, UserRole.MEMBER, set(MEMBER_DEFAULT_PERMISSIONS) - {"machines"})
         response = auth_client.post(
             f"/machines/{mid}/maintenance",
             data={

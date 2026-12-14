@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from typing import cast
 
 from flask import abort, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask_login import current_user
 from sqlalchemy.orm import selectinload
 
 from app.blueprints.tasks import bp
@@ -16,12 +16,12 @@ from app.blueprints.tasks.forms import (
     TaskForm,
     TaskStatusForm,
 )
-from app.decorators import bureau_required
+from app.decorators import bureau_required, permission_required
 from app.extensions import db
 from app.models.email import InboundEmail
 from app.models.machine import Machine, MaintenanceRecord, MaintenanceStatus
 from app.models.task import Task, TaskComment, TaskPriority, TaskSource, TaskStatus
-from app.models.user import User
+from app.models.user import User, UserPermission
 from app.models.volunteer_credit import VolunteerCredit, VolunteerCreditSource
 
 # ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ from app.models.volunteer_credit import VolunteerCredit, VolunteerCreditSource
 
 
 @bp.route("/")
-@login_required
+@permission_required(UserPermission.TASKS)
 def list_tasks():
     """Render the task board — all open/in-progress tasks.
 
@@ -102,7 +102,7 @@ def list_tasks():
 
 
 @bp.route("/<int:task_id>")
-@login_required
+@permission_required(UserPermission.TASKS)
 def detail(task_id: int):
     """Render the detail page for a task with its comments."""
     task = db.session.get(
@@ -330,7 +330,7 @@ def set_status(task_id: int):
 
 
 @bp.route("/<int:task_id>/claim", methods=["POST"])
-@login_required
+@permission_required(UserPermission.TASKS)
 def claim(task_id: int):
     """Allow a member to self-assign an unassigned open task."""
     task = db.session.get(Task, task_id)
@@ -361,7 +361,7 @@ def claim(task_id: int):
 
 
 @bp.route("/<int:task_id>/comments", methods=["POST"])
-@login_required
+@permission_required(UserPermission.TASKS)
 def add_comment(task_id: int):
     """Add a comment to a task. An optional time spent is credited to the author."""
     task = db.session.get(Task, task_id)
@@ -393,7 +393,7 @@ def add_comment(task_id: int):
 
 
 @bp.route("/<int:task_id>/complete", methods=["POST"])
-@login_required
+@permission_required(UserPermission.TASKS)
 def complete(task_id: int):
     """Close a task in one step: optional comment + optional time spent.
 
