@@ -1089,7 +1089,8 @@ def upload_document(machine_id: int):
             re.sub(r"[^a-z0-9]+", "-", os.path.splitext(safe_name)[0].lower()).strip("-")[:40]
             or "doc"
         )
-        stored_name = f"{date.today().isoformat()}_machine_{machine_id}_{slug}{ext}"
+        unique = secrets.token_hex(4)
+        stored_name = f"{date.today().isoformat()}_machine_{machine_id}_{slug}-{unique}{ext}"
 
         doc = Document(
             original_filename=file.filename,
