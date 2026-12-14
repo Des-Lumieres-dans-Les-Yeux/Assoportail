@@ -4,7 +4,11 @@ These tests do not assert business logic; they guard against broken routing,
 missing templates, and import errors.
 """
 
+from flask import Flask
 from flask.testing import FlaskClient
+
+from app.models.user import MEMBER_DEFAULT_PERMISSIONS, UserRole
+from tests.conftest import set_role_permissions
 
 
 class TestAuthRoutes:
@@ -77,8 +81,9 @@ class TestMailboxRoutes:
         response = client.get("/mailbox/")
         assert response.status_code in {301, 302}
 
-    def test_inbox_forbidden_for_member(self, auth_client: FlaskClient) -> None:
-        """GET /mailbox/ returns 403 for a non-bureau member."""
+    def test_inbox_forbidden_for_member(self, app: Flask, auth_client: FlaskClient) -> None:
+        """GET /mailbox/ returns 403 when the member role lacks « mailbox »."""
+        set_role_permissions(app, UserRole.MEMBER, set(MEMBER_DEFAULT_PERMISSIONS) - {"mailbox"})
         response = auth_client.get("/mailbox/")
         assert response.status_code == 403
 

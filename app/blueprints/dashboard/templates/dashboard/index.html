@@ -56,7 +56,7 @@
 {# ------------------------------------------------------------------ #}
 {# Photo slideshow                                                     #}
 {# ------------------------------------------------------------------ #}
-{% if slideshow_photos and not current_user.is_soutien %}
+{% if slideshow_photos and current_user.has_permission('documents') %}
 <div id="dashboardCarousel" class="carousel slide mb-4" data-bs-ride="carousel" data-bs-interval="4000"
      aria-label="Galerie photos">
   <div class="carousel-inner rounded" style="height:280px;overflow:hidden;">

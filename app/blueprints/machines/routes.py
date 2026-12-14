@@ -7,7 +7,7 @@ from datetime import date
 from typing import cast
 
 from flask import Response, abort, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -54,7 +54,7 @@ _SORT_COLUMNS = {
 
 
 @bp.route("/")
-@login_required
+@permission_required(UserPermission.MACHINES)
 def list_machines():
     """List machines with optional full-text search, status filter, and column sort."""
     q = request.args.get("q", "").strip()
@@ -202,7 +202,7 @@ def import_csv():
 
 
 @bp.route("/<int:machine_id>")
-@login_required
+@permission_required(UserPermission.MACHINES)
 def detail(machine_id: int):
     """Render the detail page for a single machine."""
     machine = db.session.get(
@@ -1160,7 +1160,7 @@ def detach_document(machine_id: int, document_id: int):
 
 
 @bp.route("/<int:machine_id>/fiche.pdf")
-@login_required
+@permission_required(UserPermission.MACHINES)
 def fiche_pdf(machine_id: int):
     """Generate and serve the machine technical sheet as PDF."""
     machine = db.session.get(
@@ -1194,7 +1194,7 @@ def fiche_pdf(machine_id: int):
 
 
 @bp.route("/<int:machine_id>/qr.svg")
-@login_required
+@permission_required(UserPermission.MACHINES)
 def qr_svg(machine_id: int):
     """Return a QR code SVG pointing to the machine's public page."""
     machine = db.session.get(Machine, machine_id)
@@ -1283,7 +1283,7 @@ def generate_public_links(machine_id: int):
 
 
 @bp.route("/<int:machine_id>/breakdown-qr.svg")
-@login_required
+@permission_required(UserPermission.MACHINES)
 def breakdown_qr_svg(machine_id: int):
     """QR code pointing to the machine's public breakdown form."""
     machine = db.session.get(Machine, machine_id)
@@ -1295,7 +1295,7 @@ def breakdown_qr_svg(machine_id: int):
 
 
 @bp.route("/<int:machine_id>/feedback-qr.svg")
-@login_required
+@permission_required(UserPermission.MACHINES)
 def feedback_qr_svg(machine_id: int):
     """QR code pointing to the machine's public guestbook form."""
     machine = db.session.get(Machine, machine_id)

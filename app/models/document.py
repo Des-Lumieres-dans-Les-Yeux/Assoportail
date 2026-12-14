@@ -33,12 +33,14 @@ class DocumentType(StrEnum):
 
 
 # Droit requis pour ouvrir un document selon son type (valeurs de
-# ``UserPermission``) ; type absent → tout compte actif non soutien.
+# ``UserPermission``) ; type absent → au moins une catégorie accordée (photos,
+# vidéos et comptes rendus s'affichent dans plusieurs modules).
 _DOCUMENT_TYPE_PERMISSIONS: dict[str, str] = {
     DocumentType.INVOICE.value: "treasury",
     DocumentType.RECEIPT.value: "treasury",
     DocumentType.CERFA.value: "treasury",
     DocumentType.CONTRACT.value: "centers",
+    DocumentType.MACHINE.value: "machines",
 }
 
 
@@ -160,16 +162,17 @@ class Document(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FS
         """True si *user* peut ouvrir ce fichier.
 
         Pièces financières (factures, justificatifs, reçus fiscaux) : droit
-        trésorerie ; conventions : droit centres ; le déposant voit toujours
-        ce qu'il a déposé. Un membre soutien ne voit aucun document.
+        trésorerie ; conventions : droit centres ; documents de machine : droit
+        machines ; autres types : au moins une catégorie accordée au rôle. Le
+        déposant voit toujours ce qu'il a déposé ; le bureau voit tout.
         """
-        if user is None or not user.is_authenticated or user.is_soutien:
+        if user is None or not user.is_authenticated or not user.is_active:
             return False
         if user.is_bureau or (self.uploaded_by_id is not None and self.uploaded_by_id == user.id):
             return True
         required = _DOCUMENT_TYPE_PERMISSIONS.get(self.type)
         if required is None:
-            return True
+            return bool(user.effective_permissions)
         return user.has_permission(required)
 
     def __repr__(self) -> str:

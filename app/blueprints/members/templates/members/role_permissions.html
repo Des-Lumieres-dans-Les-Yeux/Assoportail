@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block title %}Droits par rôle — Assoportail{% endblock %}
+
+{% block content %}
+<nav aria-label="Fil d'Ariane">
+  <ol class="breadcrumb small">
+    <li class="breadcrumb-item"><a href="{{ url_for('members.list_members') }}">Membres</a></li>
+    <li class="breadcrumb-item active" aria-current="page">Droits par rôle</li>
+  </ol>
+</nav>
+
+<h1 class="h3 mb-2">Droits par rôle</h1>
+<p class="text-muted mb-3">
+  Cochez les catégories auxquelles chaque rôle a accès. Les droits s'appliquent à tous les
+  comptes du rôle, dès l'enregistrement. Une catégorie ouvre les pages du module et les
+  actions qu'il permet aux membres ; les actions réservées au bureau (suppressions,
+  réglages, validations) le restent.
+</p>
+
+<form method="post" action="{{ url_for('members.role_permissions') }}">
+  {{ form.csrf_token }}
+  <div class="card mb-3">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <caption class="visually-hidden">Catégories accessibles par rôle</caption>
+        <thead class="table-light">
+          <tr>
+            <th scope="col">Catégorie</th>
+            <th scope="col" class="text-center">
+              {{ role_labels['bureau'] }}
+              <div class="small text-muted fw-normal">{{ role_counts.get('bureau', 0) }} compte{{ 's' if role_counts.get('bureau', 0) > 1 }}</div>
+            </th>
+            {% for role in roles %}
+            <th scope="col" class="text-center">
+              {{ role_labels[role] }}
+              <div class="small text-muted fw-normal">{{ role_counts.get(role, 0) }} compte{{ 's' if role_counts.get(role, 0) > 1 }}</div>
+            </th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for perm in editable %}
+          {% set label, scope = labels[perm] %}
+          <tr>
+            <th scope="row" class="fw-normal">
+              <span class="fw-semibold">{{ label }}</span>
+              <div class="small text-muted">{{ scope }}</div>
+            </th>
+            <td class="text-center">
+              <input class="form-check-input" type="checkbox" checked disabled
+                     aria-label="{{ label }} — {{ role_labels['bureau'] }} (toujours accordé)">
+            </td>
+            {% for role in roles %}
+            <td class="text-center">
+              <input class="form-check-input" type="checkbox" name="perm-{{ role.value }}-{{ perm }}"
+                     id="perm-{{ role.value }}-{{ perm }}"
+                     {% if perm in granted[role.value] %}checked{% endif %}
+                     aria-label="{{ label }} — {{ role_labels[role] }}">
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+          {% for perm in bureau_only %}
+          {% set label, scope = labels[perm] %}
+          <tr class="table-light">
+            <th scope="row" class="fw-normal">
+              <span class="fw-semibold">{{ label }}</span>
+              <div class="small text-muted">{{ scope }}</div>
+            </th>
+            <td class="text-center">
+              <input class="form-check-input" type="checkbox" checked disabled
+                     aria-label="{{ label }} — {{ role_labels['bureau'] }} (toujours accordé)">
+            </td>
+            <td colspan="{{ roles | length }}" class="text-center small text-muted">
+              <i class="bi bi-lock me-1" aria-hidden="true"></i>Réservé au bureau
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <p class="small text-muted">
+    Le tableau de bord, le profil et la gestion du compte sont ouverts à tous les comptes.
+    {% if last_update and last_update.updated_by %}
+    Dernière modification le {{ last_update.updated_at.strftime('%d/%m/%Y à %H:%M') }}
+    par {{ last_update.updated_by.full_name }}.
+    {% endif %}
+  </p>
+
+  <div class="d-flex gap-2">
+    <button type="submit" class="btn btn-primary">Enregistrer</button>
+    <a href="{{ url_for('members.list_members') }}" class="btn btn-outline-secondary">Annuler</a>
+  </div>
+</form>
+{% endblock %}

@@ -62,7 +62,7 @@
   <div class="row g-3 mb-3">
     <div class="col-sm-6">
       <label for="{{ form.role.id }}" class="form-label">{{ form.role.label.text }}</label>
-      {{ form.role(class="form-select", id=form.role.id, data_permission_toggle="true") }}
+      {{ form.role(class="form-select", id=form.role.id) }}
     </div>
     <div class="col-sm-6">
       <label for="{{ form.gender.id }}" class="form-label">{{ form.gender.label.text }}</label>
@@ -80,34 +80,13 @@
     {{ form.address(class="form-control", id=form.address.id, autocomplete="street-address") }}
   </div>
 
-  {# RBAC 2026-12-10 R2 (maquette 03) : rôle soutien → la carte des permissions
-     est remplacée par une note explicative ; les permissions sont forcées
-     vides côté serveur à la soumission. #}
-  <div id="soutien-note" class="alert alert-info d-flex gap-2 align-items-start {% if form.role.data != 'soutien' %}d-none{% endif %}" role="note">
+  <div class="alert alert-info d-flex gap-2 align-items-start" role="note">
     <i class="bi bi-info-circle flex-shrink-0 mt-1" aria-hidden="true"></i>
     <span>
-      Le rôle «&nbsp;Membre soutien&nbsp;» donne accès au tableau de bord et à sa propre
-      adhésion — aucune permission à cocher.
+      Les accès dépendent du rôle : le bureau a tout, les membres actifs et les membres
+      soutien ont les catégories cochées sur la page
+      <a href="{{ url_for('members.role_permissions') }}">Droits par rôle</a>.
     </span>
-  </div>
-
-  <div id="permissions-section" class="card mb-3 {% if form.role.data in ('bureau', 'soutien') %}d-none{% endif %}" data-member-excluded='{{ member_excluded | tojson }}'>
-    <div class="card-header py-2">
-      <h2 class="h6 mb-0">{{ form.permissions.label.text }}</h2>
-    </div>
-    <div class="card-body py-2">
-      <p class="text-muted small mb-2">Sélectionnez les modules accessibles pour ce membre.</p>
-      <div class="row row-cols-2 row-cols-md-3 g-2">
-        {% for subfield in form.permissions %}
-        <div class="col">
-          <div class="form-check">
-            {{ subfield(class="form-check-input") }}
-            {{ subfield.label(class="form-check-label small") }}
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
   </div>
 
   {% if form.is_active is defined %}

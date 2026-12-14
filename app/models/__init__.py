@@ -30,6 +30,7 @@ from app.models.machine import Machine, MachineInstallation, MaintenanceRecord
 from app.models.mailing import MailingCampaign, MailingRecipient
 from app.models.meeting import Meeting
 from app.models.member import Membership
+from app.models.role_permission import RolePermission
 from app.models.social import (
     SocialAccount,
     SocialPost,
@@ -72,6 +73,7 @@ __all__ = [
     "MaintenanceRecord",
     "Meeting",
     "Membership",
+    "RolePermission",
     "Tag",
     "Task",
     "TaskComment",

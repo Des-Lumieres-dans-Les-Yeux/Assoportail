@@ -249,6 +249,27 @@ def _create_user(
     return info
 
 
+def set_role_permissions(app: Flask, role: UserRole, permissions: list[str] | set[str]) -> None:
+    """Fixe les catégories d'un rôle (page « Droits par rôle ») pour un test.
+
+    Les droits ne sont plus portés par les comptes : un test qui veut un
+    membre avec (ou sans) une catégorie règle la matrice du rôle. La table est
+    vidée après chaque test par ``clean_db`` (retour aux droits par défaut).
+    """
+    from app.models.role_permission import RolePermission
+
+    with app.app_context():
+        row = _db.session.scalars(
+            _db.select(RolePermission).where(RolePermission.role == role.value)
+        ).first()
+        if row is None:
+            row = RolePermission(role=role.value)
+            _db.session.add(row)
+        row.permissions = sorted(permissions)
+        _db.session.commit()
+        _db.session.remove()
+
+
 @pytest.fixture
 def member_user(app: Flask) -> UserInfo:
     """A standard active member user."""

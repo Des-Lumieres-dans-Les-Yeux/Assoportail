@@ -38,8 +38,6 @@ from app.extensions import db
 from app.models.member import Membership, MembershipSource
 from app.models.tombola import Tombola, TombolaTicket
 from app.models.user import (
-    MEMBER_DEFAULT_PERMISSIONS,
-    SOUTIEN_DEFAULT_PERMISSIONS,
     USER_ROLE_LABELS,
     User,
     UserRole,
@@ -758,7 +756,7 @@ def sync_helloasso_memberships(
                         first = item.user.first_name if item.user else item.order.payer.first_name
                         last = item.user.last_name if item.user else item.order.payer.last_name
                         # Chemin unique (RBAC R3) : rôle déduit des motifs —
-                        # soutien (permissions vides) sinon membre actif.
+                        # soutien sinon membre actif (droits : ceux du rôle).
                         # Compte EN ATTENTE (is_active=False) : le bureau
                         # qualifie (rôle, activation) ; notification email en
                         # fin de run (_notify_bureau_new_members).
@@ -768,11 +766,6 @@ def sync_helloasso_memberships(
                             last_name=last,
                             role=UserRole.SOUTIEN if is_soutien else UserRole.MEMBER,
                             is_active=False,
-                        )
-                        user.permissions = (
-                            list(SOUTIEN_DEFAULT_PERMISSIONS)
-                            if is_soutien
-                            else list(MEMBER_DEFAULT_PERMISSIONS)
                         )
                         user.set_password(_random_password())
                         db.session.add(user)

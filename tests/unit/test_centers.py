@@ -14,7 +14,8 @@ from app.extensions import db as _db
 from app.models.center import Center, CenterContact, CenterFeedback, CenterStatus
 from app.models.machine import Machine, MachineInstallation
 from app.models.task import Task, TaskSource, TaskStatus
-from tests.conftest import UserInfo
+from app.models.user import MEMBER_DEFAULT_PERMISSIONS, UserRole
+from tests.conftest import UserInfo, set_role_permissions
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -93,7 +94,9 @@ class TestCenterCreate:
             assert c.status == CenterStatus.PROSPECT
             assert c.blog_link == "https://blog.asso.example.org/centre-ste-marie"
 
-    def test_member_cannot_create_center(self, auth_client: FlaskClient) -> None:
+    def test_member_cannot_create_center(self, app: Flask, auth_client: FlaskClient) -> None:
+        """Membre dont le rôle n'a pas « centres »."""
+        set_role_permissions(app, UserRole.MEMBER, set(MEMBER_DEFAULT_PERMISSIONS) - {"centers"})
         response = auth_client.get("/centers/new")
         assert response.status_code == 403
 

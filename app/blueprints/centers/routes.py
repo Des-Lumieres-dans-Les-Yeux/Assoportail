@@ -11,7 +11,7 @@ import secrets
 from datetime import UTC, date, datetime
 
 from flask import Response, abort, current_app, flash, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask_login import current_user
 from sqlalchemy.orm import selectinload
 from werkzeug.utils import secure_filename
 
@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 
 
 @bp.route("/")
-@login_required
+@permission_required(UserPermission.CENTERS)
 def list_centers():
     """List centers with optional name/city search and status filter."""
     q = request.args.get("q", "").strip()
@@ -203,7 +203,7 @@ def import_csv():
 
 
 @bp.route("/<int:center_id>")
-@login_required
+@permission_required(UserPermission.CENTERS)
 def detail(center_id: int):
     """Render the detail page for a center."""
     center = db.session.get(
@@ -444,7 +444,7 @@ def _render_convention_pdf(center: Center, signature: dict | None = None) -> byt
 
 
 @bp.route("/<int:center_id>/convention.pdf")
-@login_required
+@permission_required(UserPermission.CENTERS)
 def convention_pdf(center_id: int):
     """Generate and serve the center's loan agreement as PDF (not persisted)."""
     center = _center_with_convention_data(center_id)
@@ -561,7 +561,7 @@ def convention_detach(center_id: int):
 
 
 @bp.route("/<int:center_id>/photos", methods=["POST"])
-@login_required
+@permission_required(UserPermission.CENTERS)
 @limiter.limit("20 per hour")
 def upload_photo(center_id: int):
     """Upload a photo and attach it to a center."""
@@ -814,7 +814,7 @@ def delete_contact(center_id: int, contact_id: int):
 
 
 @bp.route("/<int:center_id>/breakdown", methods=["POST"])
-@login_required
+@permission_required(UserPermission.CENTERS)
 @limiter.limit("5 per hour")
 def report_breakdown(center_id: int):
     """Report a machine breakdown at a center — creates an open Task."""
@@ -946,7 +946,7 @@ def feedback_thanks():
 
 
 @bp.route("/<int:center_id>/guestbook")
-@login_required
+@permission_required(UserPermission.CENTERS)
 def guestbook(center_id: int):
     """Show published feedbacks for a center."""
     center = db.session.get(Center, center_id)
@@ -1006,7 +1006,7 @@ def unpublish_feedback(center_id: int, fb_id: int):
 
 
 @bp.route("/<int:center_id>/qr.svg")
-@login_required
+@permission_required(UserPermission.CENTERS)
 def qr_svg(center_id: int):
     """Return a QR code SVG pointing to the center's public feedback form."""
     center = db.session.get(Center, center_id)
@@ -1020,7 +1020,7 @@ def qr_svg(center_id: int):
 
 
 @bp.route("/<int:center_id>/breakdown-qr.svg")
-@login_required
+@permission_required(UserPermission.CENTERS)
 def breakdown_qr_svg(center_id: int):
     """Return a QR code SVG pointing to the center's public breakdown form."""
     center = db.session.get(Center, center_id)
@@ -2050,7 +2050,7 @@ def _notify_bureau_signing_completed(
 
 
 @bp.route("/guestbook")
-@login_required
+@permission_required(UserPermission.CENTERS)
 def global_guestbook():
     """Show guestbook entries across all centers, with moderation for bureau.
 

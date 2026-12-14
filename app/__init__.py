@@ -60,12 +60,14 @@ _MUST_CHANGE_EXEMPT_ENDPOINTS = {
 }
 _MUST_CHANGE_EXEMPT_PREFIXES = ("vitrine.", "api.")
 
-# Spec 2026-12-10-rbac-soutiens, arbitrage 2a : un membre soutien n'accède
-# qu'au tableau de bord et à son propre profil (plus la gestion de son compte).
-# Toute autre page réservée aux comptes connectés lui est refusée (403), y
-# compris les pages créées plus tard : la liste est fermée par défaut. Les
-# pages publiques (liens à jeton, vitrine) restent accessibles à tous.
-_SOUTIEN_ALLOWED_ENDPOINTS = frozenset(
+# Pages ouvertes à tout compte connecté, quel que soit son rôle : tableau de
+# bord, profil, gestion du compte, notifications. Le téléchargement d'un
+# document vérifie lui-même le droit selon le type du fichier
+# (Document.can_be_viewed_by). Toute autre page réservée aux comptes connectés
+# doit vérifier un droit (bureau_required / permission_required /
+# any_permission_required) : à défaut, elle est refusée hors bureau
+# (_enforce_access_rule) — une page oubliée est fermée, pas ouverte.
+_COMMON_ENDPOINTS = frozenset(
     {
         "dashboard.index",
         "members.profile",
@@ -77,6 +79,7 @@ _SOUTIEN_ALLOWED_ENDPOINTS = frozenset(
         "push.vapid_key",
         "push.subscribe",
         "push.unsubscribe",
+        "documents.download",
     }
 )
 
@@ -139,6 +142,7 @@ def create_app(config_name: str | None = None) -> Flask:
         from flask import g
 
         g.pop("_login_user", None)
+        g.pop("_role_permissions_cache", None)
 
     @app.before_request
     def _cap_anonymous_request_body():
@@ -245,20 +249,27 @@ def create_app(config_name: str | None = None) -> Flask:
         return redirect(url_for("auth.change_password"))
 
     @app.before_request
-    def _restrict_soutien():
-        """Fermer aux membres soutien toute page réservée aux comptes
-        connectés, sauf celles de ``_SOUTIEN_ALLOWED_ENDPOINTS``."""
+    def _enforce_access_rule():
+        """Refuser, hors bureau, toute page connectée sans droit déclaré.
+
+        Filet de sécurité : chaque page réservée aux comptes connectés doit
+        vérifier une catégorie (droits par rôle) ou le rôle bureau, sauf les
+        pages communes (_COMMON_ENDPOINTS). Une page qui n'en vérifie aucun
+        est refusée et signalée dans les journaux.
+        """
         from flask import abort, request
         from flask_login import current_user
 
-        from app.decorators import view_requires_login
+        from app.decorators import view_is_access_controlled, view_requires_login
 
-        if not current_user.is_authenticated or not current_user.is_soutien:
+        if not current_user.is_authenticated or current_user.is_bureau:
             return None
         endpoint = request.endpoint
-        if endpoint is None or endpoint in _SOUTIEN_ALLOWED_ENDPOINTS:
+        if endpoint is None or endpoint in _COMMON_ENDPOINTS:
             return None
-        if view_requires_login(app.view_functions.get(endpoint)):
+        view = app.view_functions.get(endpoint)
+        if view_requires_login(view) and not view_is_access_controlled(view):
+            logger.warning("Page sans droit déclaré refusée hors bureau : %s", endpoint)
             abort(403)
         return None
 
@@ -494,6 +505,7 @@ def _init_extensions(app: Flask) -> None:
         from app.models import member as _member_module  # noqa: F401
         from app.models import poll as _poll_module  # noqa: F401
         from app.models import push_subscription as _push_module  # noqa: F401
+        from app.models import role_permission as _role_permission_module  # noqa: F401
         from app.models import social as _social_module  # noqa: F401
         from app.models import task as _task_module  # noqa: F401
         from app.models import tombola as _tombola_module  # noqa: F401

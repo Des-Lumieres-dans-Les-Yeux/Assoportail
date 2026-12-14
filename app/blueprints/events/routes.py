@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import cast
 
 from flask import Response, abort, flash, jsonify, redirect, render_template, request, url_for
-from flask_login import current_user, login_required
+from flask_login import current_user
 from sqlalchemy import or_
 from sqlalchemy.orm import selectinload
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -26,7 +26,7 @@ from app.blueprints.events.forms import (
     VolunteerAvailabilityForm,
     VolunteerIdentityForm,
 )
-from app.decorators import bureau_required
+from app.decorators import bureau_required, permission_required
 from app.extensions import csrf, db, limiter
 from app.models.document import Document, DocumentType
 from app.models.event import (
@@ -46,7 +46,7 @@ from app.models.event import (
 from app.models.machine import Machine
 from app.models.task import Task, TaskSource, TaskStatus
 from app.models.treasury import Transaction, TransactionSource, TransactionType
-from app.models.user import User
+from app.models.user import User, UserPermission
 
 # Multipart framing/overhead allowed on top of the file size cap for public uploads.
 _UPLOAD_ENVELOPE_BYTES = 1024 * 1024
@@ -57,7 +57,7 @@ _UPLOAD_ENVELOPE_BYTES = 1024 * 1024
 
 
 @bp.route("/")
-@login_required
+@permission_required(UserPermission.EVENTS)
 def list_events():
     """Render events: status filter, upcoming-only toggle (default on), text search."""
     status = request.args.get("status", "").strip()
@@ -117,7 +117,7 @@ def list_events():
 
 
 @bp.route("/<int:event_id>")
-@login_required
+@permission_required(UserPermission.EVENTS)
 def detail(event_id: int):
     """Render the event detail page with expenses and cashbox."""
     event = db.session.get(
@@ -230,7 +230,7 @@ def detail(event_id: int):
 
 
 @bp.route("/<int:event_id>/slots.json")
-@login_required
+@permission_required(UserPermission.EVENTS)
 def slots_json(event_id: int):
     """Return event slots as FullCalendar-compatible JSON."""
     event = db.session.get(
@@ -453,7 +453,7 @@ def attendance(event_id: int):
 
 
 @bp.route("/<int:event_id>/expenses", methods=["POST"])
-@login_required
+@permission_required(UserPermission.EVENTS)
 def submit_expense(event_id: int):
     """Submit a reimbursable expense for an event, with optional receipt photo."""
     import os
@@ -832,7 +832,7 @@ def reject_expense(event_id: int, expense_id: int):
 
 
 @bp.route("/<int:event_id>/join", methods=["POST"])
-@login_required
+@permission_required(UserPermission.EVENTS)
 def join(event_id: int):
     """Register current user as an attendee."""
     event = db.session.get(Event, event_id, options=[selectinload(Event.attendees)])
@@ -840,7 +840,7 @@ def join(event_id: int):
         abort(404)
 
     if current_user not in event.attendees:
-        # @login_required : current_user est un User authentifié.
+        # @permission_required : current_user est un User authentifié.
         event.attendees.append(cast("User", current_user))
         db.session.commit()
         flash("Vous êtes inscrit à cet événement.", "success")
@@ -848,7 +848,7 @@ def join(event_id: int):
 
 
 @bp.route("/<int:event_id>/leave", methods=["POST"])
-@login_required
+@permission_required(UserPermission.EVENTS)
 def leave(event_id: int):
     """Remove current user from attendees."""
     event = db.session.get(Event, event_id, options=[selectinload(Event.attendees)])
@@ -856,7 +856,7 @@ def leave(event_id: int):
         abort(404)
 
     if current_user in event.attendees:
-        # @login_required : current_user est un User authentifié.
+        # @permission_required : current_user est un User authentifié.
         event.attendees.remove(cast("User", current_user))
         db.session.commit()
         flash("Vous vous êtes désinscrit de cet événement.", "success")
@@ -1040,7 +1040,7 @@ def remove_slot(event_id: int, slot_id: int):
 
 
 @bp.route("/<int:event_id>/slots/<int:slot_id>/availability", methods=["POST"])
-@login_required
+@permission_required(UserPermission.EVENTS)
 def set_availability(event_id: int, slot_id: int):
     """Declare the current user's availability for a slot.
 
@@ -1199,7 +1199,7 @@ def emargement_pdf(event_id: int):
 
 
 @bp.route("/<int:event_id>/export.ics")
-@login_required
+@permission_required(UserPermission.EVENTS)
 def export_ics(event_id: int):
     """Download a single event as an iCalendar (.ics) file.
 
@@ -1230,7 +1230,7 @@ def export_ics(event_id: int):
 
 
 @bp.route("/<int:event_id>/dates/<date_str>/export.ics")
-@login_required
+@permission_required(UserPermission.EVENTS)
 def export_ics_date(event_id: int, date_str: str):
     """Download a single day of a non-consecutive event as an .ics file."""
     try:
@@ -1275,7 +1275,7 @@ def export_ics_date(event_id: int, date_str: str):
 
 
 @bp.route("/feed.ics")
-@login_required
+@permission_required(UserPermission.EVENTS)
 def events_feed_ics():
     """iCalendar feed of all non-cancelled events (subscribable URL)."""
     from app.models.event import Event as EventModel
