@@ -184,6 +184,20 @@ def clean_lockout(app: Flask) -> None:
         print(f"[conftest] purge des clés lockout ignorée : {exc}", file=sys.stderr)
 
 
+@pytest.fixture(autouse=True)
+def no_real_geocoding(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Aucun appel réseau vers Nominatim pendant les tests.
+
+    Les routes centres géocodent l'adresse à la création/modification ; sans
+    ce bouchon, la suite appelait nominatim.openstreetmap.org (tests non
+    hermétiques, lents ou en échec hors réseau). Un test qui vérifie le
+    géocodage remplace lui-même ``geocode_address``.
+    """
+    monkeypatch.setattr(
+        "app.blueprints.centers.routes.geocode_address", lambda *_args, **_kw: (None, None)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Test client
 # ---------------------------------------------------------------------------
