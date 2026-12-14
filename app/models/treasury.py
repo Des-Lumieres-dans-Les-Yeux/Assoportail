@@ -8,7 +8,18 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, Numeric, String, Table, Text
+from sqlalchemy import (
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Table,
+    Text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import db
@@ -94,6 +105,8 @@ class Transaction(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass
 
     __tablename__ = "transactions"
     __auditable__ = True
+    # Forme exacte créée par les migrations (la base fait référence).
+    __table_args__ = (Index("uq_transactions_cerfa_number", "cerfa_number", unique=True),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     type: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -131,7 +144,7 @@ class Transaction(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass
     donor_payment_mode: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # Sequential per-year receipt number "DON-AAAA-NNNNN", assigned on first
     # generation and never reused.
-    cerfa_number: Mapped[str | None] = mapped_column(String(20), nullable=True, unique=True)
+    cerfa_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
     cerfa_generated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

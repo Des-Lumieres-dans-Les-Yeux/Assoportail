@@ -71,8 +71,19 @@ class Config:
         os.environ.get("MAX_UPLOAD_TOMBOLA_VIDEO", 1024 * 1024 * 1024)
     )
     # Flask uses MAX_CONTENT_LENGTH to reject oversized requests before they reach the app.
-    # Set to 1 GB to accommodate tombola media video uploads.
+    # Set to 1 GB to accommodate tombola media video uploads (connected accounts).
     MAX_CONTENT_LENGTH: int = int(os.environ.get("MAX_CONTENT_LENGTH", 1024 * 1024 * 1024))
+    # Plafond des requêtes ANONYMES (connexion, liens à jeton, formulaires
+    # publics) : le 1 Go ci-dessus ne vaut que pour les comptes connectés.
+    # Défaut : le plus gros fichier public accepté (scan signé, 20 Mo) + 2 Mo
+    # d'enveloppe multipart. Le portail bénévole relève lui-même sa limite
+    # (MAX_UPLOAD_VOLUNTEER_VIDEO).
+    PUBLIC_MAX_CONTENT_LENGTH: int = int(
+        os.environ.get(
+            "PUBLIC_MAX_CONTENT_LENGTH",
+            max(MAX_UPLOAD_DOCUMENT, MAX_UPLOAD_PHOTO) + 2 * 1024 * 1024,
+        )
+    )
 
     # Base URL used by Celery workers to build external URLs (url_for _external=True).
     # Workers run outside any HTTP request, so Flask cannot derive the host from headers.

@@ -1,5 +1,6 @@
 """Events blueprint routes — list, detail, create, edit, attendees, expenses, cashbox."""
 
+import secrets
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -521,7 +522,10 @@ def submit_expense(event_id: int):
                         )[:40]
                         or "justificatif"
                     )
-                    stored_name = f"{date.today().isoformat()}_receipt_{expense.id}_{slug}{ext}"
+                    unique = secrets.token_hex(4)
+                    stored_name = (
+                        f"{date.today().isoformat()}_receipt_{expense.id}_{slug}-{unique}{ext}"
+                    )
                     doc = Document(
                         original_filename=file.filename,
                         stored_filename=stored_name,
@@ -1707,7 +1711,7 @@ def volunteer_upload_media(personal_token: str):
         re.sub(r"[^a-z0-9]+", "-", os.path.splitext(safe_name)[0].lower()).strip("-")[:40]
         or "media"
     )
-    stored_name = f"{date.today().isoformat()}_{doc_type}_{slug}{ext}"
+    stored_name = f"{date.today().isoformat()}_{doc_type}_{slug}-{secrets.token_hex(4)}{ext}"
 
     doc = Document(
         original_filename=file.filename,

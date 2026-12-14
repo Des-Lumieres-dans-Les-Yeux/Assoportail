@@ -346,7 +346,7 @@ def convention_upload(center_id: int):
 
     name_part = os.path.splitext(safe_name)[0]
     slug = re.sub(r"[^a-z0-9]+", "-", name_part.lower()).strip("-")[:50] or "convention"
-    stored_name = f"{date.today().isoformat()}_contract_{slug}{ext}"
+    stored_name = f"{date.today().isoformat()}_contract_{slug}-{secrets.token_hex(4)}{ext}"
 
     doc = Document(
         original_filename=raw_name,
@@ -608,7 +608,8 @@ def upload_photo(center_id: int):
             re.sub(r"[^a-z0-9]+", "-", os.path.splitext(safe_name)[0].lower()).strip("-")[:40]
             or "photo"
         )
-        stored_name = f"{date.today().isoformat()}_center_{center_id}_{slug}{ext}"
+        unique = secrets.token_hex(4)
+        stored_name = f"{date.today().isoformat()}_center_{center_id}_{slug}-{unique}{ext}"
 
         doc = Document(
             original_filename=file.filename,
@@ -1786,7 +1787,7 @@ def _complete_signing_with_scan(req: SigningRequest, center: Center, token: str)
         re.sub(r"[^a-z0-9]+", "-", os.path.splitext(safe_name)[0].lower()).strip("-")[:40]
         or "signe"
     )
-    stored_name = f"{date.today().isoformat()}_contract_signe_{slug}{ext}"
+    stored_name = f"{date.today().isoformat()}_contract_signe_{slug}-{secrets.token_hex(4)}{ext}"
     signed_doc = _store_signed_document(
         center,
         stored_name,

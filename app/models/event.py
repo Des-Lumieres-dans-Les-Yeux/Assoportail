@@ -232,7 +232,7 @@ class Expense(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     )
     validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     validated_by_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=True
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     distance_km: Mapped[Decimal | None] = mapped_column(Numeric(10, 1), nullable=True)
     receipt_document_id: Mapped[int | None] = mapped_column(
@@ -290,7 +290,7 @@ class CashBox(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     opening_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     closing_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     reconciled_by_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=True
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reconciliation_note: Mapped[str | None] = mapped_column(Text, nullable=True)

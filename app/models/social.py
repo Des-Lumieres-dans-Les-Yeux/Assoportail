@@ -75,8 +75,8 @@ class SocialAccount(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metacla
     credentials_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    connected_by_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=False, index=True
+    connected_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     connected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -132,8 +132,8 @@ class SocialPost(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass 
     platforms: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     instagram_format: Mapped[str] = mapped_column(String(20), nullable=False, default="square")
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_by_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=False, index=True
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

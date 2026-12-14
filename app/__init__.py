@@ -60,6 +60,26 @@ _MUST_CHANGE_EXEMPT_ENDPOINTS = {
 }
 _MUST_CHANGE_EXEMPT_PREFIXES = ("vitrine.", "api.")
 
+# Spec 2026-12-10-rbac-soutiens, arbitrage 2a : un membre soutien n'accède
+# qu'au tableau de bord et à son propre profil (plus la gestion de son compte).
+# Toute autre page réservée aux comptes connectés lui est refusée (403), y
+# compris les pages créées plus tard : la liste est fermée par défaut. Les
+# pages publiques (liens à jeton, vitrine) restent accessibles à tous.
+_SOUTIEN_ALLOWED_ENDPOINTS = frozenset(
+    {
+        "dashboard.index",
+        "members.profile",
+        "members.edit_profile",
+        "auth.logout",
+        "auth.change_password",
+        "auth.setup_totp",
+        "auth.disable_totp",
+        "push.vapid_key",
+        "push.subscribe",
+        "push.unsubscribe",
+    }
+)
+
 
 def create_app(config_name: str | None = None) -> Flask:
     """Create and configure the Flask application.
@@ -119,6 +139,21 @@ def create_app(config_name: str | None = None) -> Flask:
         from flask import g
 
         g.pop("_login_user", None)
+
+    @app.before_request
+    def _cap_anonymous_request_body():
+        """Plafonner le corps des requêtes anonymes à PUBLIC_MAX_CONTENT_LENGTH.
+
+        Enregistré avant les extensions : la vérification CSRF lit le
+        formulaire dans son propre hook, la limite doit être posée avant.
+        Une route publique qui accepte plus (portail bénévole) relève
+        ``request.max_content_length`` elle-même avant de lire les fichiers.
+        """
+        from flask import request
+        from flask_login import current_user
+
+        if not current_user.is_authenticated:
+            request.max_content_length = app.config["PUBLIC_MAX_CONTENT_LENGTH"]
 
     @app.before_request
     def _restrict_internal_endpoints():
@@ -208,6 +243,24 @@ def create_app(config_name: str | None = None) -> Flask:
         ):
             return None
         return redirect(url_for("auth.change_password"))
+
+    @app.before_request
+    def _restrict_soutien():
+        """Fermer aux membres soutien toute page réservée aux comptes
+        connectés, sauf celles de ``_SOUTIEN_ALLOWED_ENDPOINTS``."""
+        from flask import abort, request
+        from flask_login import current_user
+
+        from app.decorators import view_requires_login
+
+        if not current_user.is_authenticated or not current_user.is_soutien:
+            return None
+        endpoint = request.endpoint
+        if endpoint is None or endpoint in _SOUTIEN_ALLOWED_ENDPOINTS:
+            return None
+        if view_requires_login(app.view_functions.get(endpoint)):
+            abort(403)
+        return None
 
     _init_extensions(app)
     _register_blueprints(app)
@@ -510,6 +563,10 @@ def _register_error_handlers(app: Flask) -> None:
     @app.errorhandler(404)
     def not_found(_e: Exception):
         return render_template("errors/404.html"), 404
+
+    @app.errorhandler(413)
+    def too_large(_e: Exception):
+        return render_template("errors/413.html"), 413
 
     @app.errorhandler(500)
     def internal_error(_e: Exception):

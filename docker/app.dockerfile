@@ -1,19 +1,16 @@
-FROM python:3.15-slim
+# Même version que la CI (tests) et que pyproject.toml : toutes les dépendances
+# y ont des wheels binaires, aucune compilation dans l'image.
+FROM python:3.13-slim
 
 WORKDIR /app
 
-# Install system dependencies
+# Runtime system libraries only (no compiler: every Python dependency ships
+# a binary wheel for this Python version)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpq-dev \
-    gcc \
-    libjpeg62-turbo-dev \
-    zlib1g-dev \
-    libwebp-dev \
     # WeasyPrint dependencies (PDF generation)
     libpango-1.0-0 \
     libpangocairo-1.0-0 \
     libgdk-pixbuf-2.0-0 \
-    libffi-dev \
     libcairo2 \
     fonts-dejavu-core \
     # LibreOffice headless (DOCX → PDF conversion for CERFA)
