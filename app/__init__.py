@@ -141,6 +141,21 @@ def create_app(config_name: str | None = None) -> Flask:
         g.pop("_login_user", None)
 
     @app.before_request
+    def _cap_anonymous_request_body():
+        """Plafonner le corps des requêtes anonymes à PUBLIC_MAX_CONTENT_LENGTH.
+
+        Enregistré avant les extensions : la vérification CSRF lit le
+        formulaire dans son propre hook, la limite doit être posée avant.
+        Une route publique qui accepte plus (portail bénévole) relève
+        ``request.max_content_length`` elle-même avant de lire les fichiers.
+        """
+        from flask import request
+        from flask_login import current_user
+
+        if not current_user.is_authenticated:
+            request.max_content_length = app.config["PUBLIC_MAX_CONTENT_LENGTH"]
+
+    @app.before_request
     def _restrict_internal_endpoints():
         from flask import abort, request
         from flask_login import current_user
@@ -548,6 +563,10 @@ def _register_error_handlers(app: Flask) -> None:
     @app.errorhandler(404)
     def not_found(_e: Exception):
         return render_template("errors/404.html"), 404
+
+    @app.errorhandler(413)
+    def too_large(_e: Exception):
+        return render_template("errors/413.html"), 413
 
     @app.errorhandler(500)
     def internal_error(_e: Exception):

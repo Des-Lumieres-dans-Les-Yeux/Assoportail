@@ -136,7 +136,7 @@ Accéder à `http://localhost:${APP_PORT}` (port par défaut : `8000`).
 ## Mise en production
 
 - **Reverse proxy** : faites pointer votre domaine vers le port de l'application (8000 par défaut) et terminez TLS sur le proxy. Si le portail et le proxy sont sur la même machine, publiez le port sur `127.0.0.1` (`APP_BIND_ADDRESS`).
-- **Limites de taille des requêtes** : `MAX_CONTENT_LENGTH` vaut 1 Go pour permettre l'envoi de vidéos de tombola par le bureau. Côté proxy, gardez une limite basse (par exemple 50 Mo) par défaut, et ne relevez-la (par exemple `client_max_body_size 1100m;` avec Nginx) que pour `/tombola/<id>/media`. Les routes publiques (`/tombola/p/`, `/centers/feedback/`, `/machines/breakdown/`) doivent rester à la limite basse. Si vous augmentez `MAX_UPLOAD_VOLUNTEER_VIDEO`, relevez aussi la limite du proxy pour `/events/volunteer/portal/`.
+- **Limites de taille des requêtes** : `MAX_CONTENT_LENGTH` vaut 1 Go pour permettre l'envoi de vidéos de tombola par le bureau ; il ne s'applique qu'aux comptes connectés. Les requêtes anonymes sont plafonnées par l'application elle-même à `PUBLIC_MAX_CONTENT_LENGTH` (22 Mo par défaut). Côté proxy (défense en profondeur), gardez une limite basse (par exemple 50 Mo) par défaut, et ne relevez-la (par exemple `client_max_body_size 1100m;` avec Nginx) que pour `/tombola/<id>/media`. Les routes publiques (`/tombola/p/`, `/centers/feedback/`, `/machines/breakdown/`) doivent rester à la limite basse. Si vous augmentez `MAX_UPLOAD_VOLUNTEER_VIDEO`, relevez aussi la limite du proxy pour `/events/volunteer/portal/`.
 - **Liens publics** : si vous servez les formulaires destinés à des personnes extérieures (retour d'expérience, signalement de panne, confirmation bénévole) sur un sous-domaine dédié, renseignez `LINKS_EXTERNAL_URL`.
 - **Sauvegardes** : sauvegardez la base PostgreSQL (`pg_dump`), le volume Docker `uploads` (fichiers déposés) et le fichier `.env`.
 - **Mise à jour** : `git pull && docker compose up -d --build`. Les migrations sont appliquées automatiquement au démarrage. Lisez les notes de version avant une montée de version majeure de PostgreSQL (voir ci-dessous).
@@ -210,7 +210,8 @@ Copier `.env.example` vers `.env` et renseigner les valeurs. Les champs obligato
 | `MAX_UPLOAD_VOLUNTEER_VIDEO` | `52428800` (50 Mo — vidéos envoyées via le portail bénévole ; la requête de cette route est plafonnée à ce quota + 1 Mo, indépendamment de `MAX_CONTENT_LENGTH`) |
 | `MAX_UPLOAD_DOCUMENT` | `20971520` (20 Mo) |
 | `MAX_UPLOAD_TOMBOLA_VIDEO` | `1073741824` (1 Go) |
-| `MAX_CONTENT_LENGTH` | `1073741824` (1 Go — plafond du corps de requête) |
+| `MAX_CONTENT_LENGTH` | `1073741824` (1 Go — plafond du corps de requête des comptes connectés) |
+| `PUBLIC_MAX_CONTENT_LENGTH` | `23068672` (22 Mo — plafond du corps des requêtes anonymes ; le portail bénévole relève le sien) |
 
 ### SMTP
 
