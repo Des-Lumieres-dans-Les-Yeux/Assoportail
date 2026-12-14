@@ -37,7 +37,10 @@ jobs:
           context: .
           file: docker/app.dockerfile
           push: true
-          tags: ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/app:latest
+          # latest + SHA du commit : une version précise reste déployable (retour arrière).
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/app:latest
+            ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/app:${{ github.sha }}
 
       - name: Build and push celery image
         uses: docker/build-push-action@v6
@@ -45,4 +48,7 @@ jobs:
           context: .
           file: docker/celery.dockerfile
           push: true
-          tags: ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/celery:latest
+          # latest + SHA du commit : une version précise reste déployable (retour arrière).
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/celery:latest
+            ${{ env.REGISTRY }}/${{ steps.repo.outputs.name }}/celery:${{ github.sha }}
