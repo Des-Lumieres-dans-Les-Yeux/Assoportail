@@ -117,7 +117,7 @@ Accéder à `http://localhost:${APP_PORT}` (port par défaut : `8000`).
 
 - Pour un **simple essai en local** sans HTTPS, laisser `TALISMAN_FORCE_HTTPS=false` (valeur de `.env.example`).
 - Pour une **vraie mise en ligne**, placer un reverse proxy HTTPS devant l'application et passer `TALISMAN_FORCE_HTTPS=true` (valeur par défaut du code en production).
-- `APP_BIND_ADDRESS` (défaut `0.0.0.0`) choisit l'interface sur laquelle le port est publié : mettre `127.0.0.1` si le reverse proxy est sur la même machine.
+- `APP_BIND_ADDRESS` (défaut `127.0.0.1`) choisit l'interface sur laquelle le port est publié : seul un reverse proxy sur la même machine atteint l'application. Docker publie les ports en contournant UFW : n'utilisez `0.0.0.0` qu'avec un pare-feu dans la chaîne `DOCKER-USER`. Proxy sur une autre machine : IP LAN du serveur ; proxy dans un conteneur qui vise l'hôte : IP de la passerelle Docker (ex. `172.17.0.1`) ou IP LAN.
 - Un point de contrôle `/health` (base de données et Redis) est disponible ; il n'accepte que les requêtes provenant d'une adresse privée.
 
 ### 5. Premiers pas dans l'interface
@@ -135,7 +135,7 @@ Accéder à `http://localhost:${APP_PORT}` (port par défaut : `8000`).
 
 ## Mise en production
 
-- **Reverse proxy** : faites pointer votre domaine vers le port de l'application (8000 par défaut) et terminez TLS sur le proxy. Si le portail et le proxy sont sur la même machine, publiez le port sur `127.0.0.1` (`APP_BIND_ADDRESS`).
+- **Reverse proxy** : faites pointer votre domaine vers le port de l'application (8000 par défaut) et terminez TLS sur le proxy. Par défaut le port n'est publié que sur `127.0.0.1` (`APP_BIND_ADDRESS`) : adaptez-le si le proxy est ailleurs.
 - **Limites de taille des requêtes** : `MAX_CONTENT_LENGTH` vaut 1 Go pour permettre l'envoi de vidéos de tombola par le bureau ; il ne s'applique qu'aux comptes connectés. Les requêtes anonymes sont plafonnées par l'application elle-même à `PUBLIC_MAX_CONTENT_LENGTH` (22 Mo par défaut). Côté proxy (défense en profondeur), gardez une limite basse (par exemple 50 Mo) par défaut, et ne relevez-la (par exemple `client_max_body_size 1100m;` avec Nginx) que pour `/tombola/<id>/media`. Les routes publiques (`/tombola/p/`, `/centers/feedback/`, `/machines/breakdown/`) doivent rester à la limite basse. Si vous augmentez `MAX_UPLOAD_VOLUNTEER_VIDEO`, relevez aussi la limite du proxy pour `/events/volunteer/portal/`.
 - **Liens publics** : si vous servez les formulaires destinés à des personnes extérieures (retour d'expérience, signalement de panne, confirmation bénévole) sur un sous-domaine dédié, renseignez `LINKS_EXTERNAL_URL`.
 - **Sauvegardes** : sauvegardez la base PostgreSQL (`pg_dump`), le volume Docker `uploads` (fichiers déposés) et le fichier `.env`.
@@ -263,7 +263,7 @@ Copier `.env.example` vers `.env` et renseigner les valeurs. Les champs obligato
 | Variable | Description | Défaut |
 |----------|-------------|--------|
 | `APP_PORT` | Port publié sur la machine hôte | `8000` |
-| `APP_BIND_ADDRESS` | Interface sur laquelle le port est publié (`127.0.0.1` si le reverse proxy est sur la même machine) | `0.0.0.0` |
+| `APP_BIND_ADDRESS` | Interface sur laquelle le port est publié (IP LAN ou passerelle Docker si le reverse proxy n'est pas sur l'hôte) | `127.0.0.1` |
 | `GUNICORN_WORKERS` | Nombre de processus Gunicorn | `4` |
 | `GUNICORN_THREADS` | Threads par processus | `4` |
 | `DB_POOL_SIZE` | Taille du pool de connexions à PostgreSQL | `10` |
