@@ -32,6 +32,16 @@ class DocumentType(StrEnum):
     OTHER = "other"
 
 
+# Droit requis pour ouvrir un document selon son type (valeurs de
+# ``UserPermission``) ; type absent → tout compte actif non soutien.
+_DOCUMENT_TYPE_PERMISSIONS: dict[str, str] = {
+    DocumentType.INVOICE.value: "treasury",
+    DocumentType.RECEIPT.value: "treasury",
+    DocumentType.CERFA.value: "treasury",
+    DocumentType.CONTRACT.value: "centers",
+}
+
+
 # ---------------------------------------------------------------------------
 # Junction table factory
 # ---------------------------------------------------------------------------
@@ -145,6 +155,22 @@ class Document(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FS
             DocumentType.RECEIPT.value: "receipts",
             DocumentType.OTHER.value: "documents",
         }.get(self.type, "documents")
+
+    def can_be_viewed_by(self, user: User) -> bool:
+        """True si *user* peut ouvrir ce fichier.
+
+        Pièces financières (factures, justificatifs, reçus fiscaux) : droit
+        trésorerie ; conventions : droit centres ; le déposant voit toujours
+        ce qu'il a déposé. Un membre soutien ne voit aucun document.
+        """
+        if user is None or not user.is_authenticated or user.is_soutien:
+            return False
+        if user.is_bureau or (self.uploaded_by_id is not None and self.uploaded_by_id == user.id):
+            return True
+        required = _DOCUMENT_TYPE_PERMISSIONS.get(self.type)
+        if required is None:
+            return True
+        return user.has_permission(required)
 
     def __repr__(self) -> str:
         return f"<Document {self.original_filename!r} type={self.type}>"

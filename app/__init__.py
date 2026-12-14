@@ -60,6 +60,26 @@ _MUST_CHANGE_EXEMPT_ENDPOINTS = {
 }
 _MUST_CHANGE_EXEMPT_PREFIXES = ("vitrine.", "api.")
 
+# Spec 2026-12-10-rbac-soutiens, arbitrage 2a : un membre soutien n'accède
+# qu'au tableau de bord et à son propre profil (plus la gestion de son compte).
+# Toute autre page réservée aux comptes connectés lui est refusée (403), y
+# compris les pages créées plus tard : la liste est fermée par défaut. Les
+# pages publiques (liens à jeton, vitrine) restent accessibles à tous.
+_SOUTIEN_ALLOWED_ENDPOINTS = frozenset(
+    {
+        "dashboard.index",
+        "members.profile",
+        "members.edit_profile",
+        "auth.logout",
+        "auth.change_password",
+        "auth.setup_totp",
+        "auth.disable_totp",
+        "push.vapid_key",
+        "push.subscribe",
+        "push.unsubscribe",
+    }
+)
+
 
 def create_app(config_name: str | None = None) -> Flask:
     """Create and configure the Flask application.
@@ -208,6 +228,24 @@ def create_app(config_name: str | None = None) -> Flask:
         ):
             return None
         return redirect(url_for("auth.change_password"))
+
+    @app.before_request
+    def _restrict_soutien():
+        """Fermer aux membres soutien toute page réservée aux comptes
+        connectés, sauf celles de ``_SOUTIEN_ALLOWED_ENDPOINTS``."""
+        from flask import abort, request
+        from flask_login import current_user
+
+        from app.decorators import view_requires_login
+
+        if not current_user.is_authenticated or not current_user.is_soutien:
+            return None
+        endpoint = request.endpoint
+        if endpoint is None or endpoint in _SOUTIEN_ALLOWED_ENDPOINTS:
+            return None
+        if view_requires_login(app.view_functions.get(endpoint)):
+            abort(403)
+        return None
 
     _init_extensions(app)
     _register_blueprints(app)

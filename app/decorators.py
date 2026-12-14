@@ -80,6 +80,29 @@ def any_permission_required(*permissions: UserPermission) -> Callable:
     return decorator
 
 
+# Code object of flask_login's ``decorated_view``: every view wrapped by
+# ``login_required`` (directly or through the decorators above) carries it
+# somewhere in its ``__wrapped__`` chain.
+_LOGIN_REQUIRED_CODE = login_required(lambda: None).__code__
+
+
+def view_requires_login(view: Callable | None) -> bool:
+    """Return True when *view* is protected by ``login_required``.
+
+    Walks the ``functools.wraps`` chain (rate limiter, Talisman and our own
+    decorators all keep it), so a route that needs no login (token links,
+    vitrine, login page…) is told apart from a route reserved to accounts.
+    """
+    seen: set[int] = set()
+    fn = view
+    while fn is not None and id(fn) not in seen:
+        seen.add(id(fn))
+        if getattr(fn, "__code__", None) is _LOGIN_REQUIRED_CODE:
+            return True
+        fn = getattr(fn, "__wrapped__", None)
+    return False
+
+
 def member_required(f: Callable) -> Callable:
     """Restrict a view to active, authenticated members.
 

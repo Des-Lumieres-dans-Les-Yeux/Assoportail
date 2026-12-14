@@ -91,7 +91,7 @@ def gallery():
     )
     if type_filter in {e.value for e in DocumentType}:
         stmt = stmt.where(Document.type == type_filter)
-    documents = db.session.scalars(stmt).all()
+    documents = [d for d in db.session.scalars(stmt).all() if d.can_be_viewed_by(current_user)]
     events = db.session.scalars(db.select(Event).order_by(Event.event_date.desc()).limit(100)).all()
     return render_template(
         "documents/gallery.html",
@@ -416,6 +416,8 @@ def download(document_id: int):
     doc = db.session.get(Document, document_id)
     if doc is None:
         abort(404)
+    if not doc.can_be_viewed_by(current_user):
+        abort(403)
 
     # Proxy from Drive if the file was stored there
     if doc.drive_file_id:

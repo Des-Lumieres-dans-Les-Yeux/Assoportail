@@ -408,7 +408,7 @@
               <strong>{{ expense.submitter.full_name }}</strong>
               <span class="text-muted ms-1">{{ expense.description | truncate(30) }}</span>
               {% if expense.distance_km %}<br><small class="text-muted">{{ expense.distance_km }} km</small>{% endif %}
-              {% if expense.receipt_document %}
+              {% if expense.receipt_document and expense.receipt_document.can_be_viewed_by(current_user) %}
               <br><a href="{{ url_for('documents.download', document_id=expense.receipt_document.id) }}" target="_blank" class="small"><i class="bi bi-paperclip" aria-hidden="true"></i></a>
               {% endif %}
             </div>
