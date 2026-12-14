@@ -24,8 +24,8 @@ class Poll(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     allows_multiple: Mapped[bool] = mapped_column(Boolean, default=False)
     is_closed: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_by_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=False, index=True
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     cover_document_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("documents.id"), nullable=True
@@ -102,8 +102,8 @@ class PollVote(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FS
         Integer, ForeignKey("polls.id"), nullable=False, index=True
     )
     option_id: Mapped[int] = mapped_column(Integer, ForeignKey("poll_options.id"), nullable=False)
-    user_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=False, index=True
+    user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     voted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)

@@ -59,6 +59,8 @@ class Machine(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
 
     __tablename__ = "machines"
     __auditable__ = True
+    # Forme exacte créée par les migrations (la base fait référence).
+    __table_args__ = (Index("uq_machines_public_token", "public_token", unique=True),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     internal_number: Mapped[str | None] = mapped_column(String(20), nullable=True, unique=True)
@@ -79,7 +81,7 @@ class Machine(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FSA
     last_checked_at: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     soutien: Mapped[str | None] = mapped_column(Text, nullable=True)
-    public_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    public_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )

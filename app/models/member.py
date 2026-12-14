@@ -85,7 +85,9 @@ class Membership(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass 
     expires_at: Mapped[date] = mapped_column(Date, nullable=False)
     renewed_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     helloasso_order_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
-    helloasso_item_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
+    helloasso_item_id: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, unique=True, index=True
+    )
     is_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

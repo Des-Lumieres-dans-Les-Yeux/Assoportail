@@ -6,7 +6,17 @@ import enum
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, SmallInteger, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import db
@@ -300,6 +310,8 @@ class SigningRequest(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metacl
 
     __tablename__ = "signing_requests"
     __auditable__ = True
+    # Forme exacte créée par les migrations (la base fait référence).
+    __table_args__ = (UniqueConstraint("token", name="signing_requests_token_key"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     center_id: Mapped[int] = mapped_column(
@@ -311,7 +323,7 @@ class SigningRequest(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metacl
     signed_document_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
     )
-    token: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    token: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     status: Mapped[SigningStatus] = mapped_column(
         Enum(
             SigningStatus, name="signing_status", values_callable=lambda obj: [e.value for e in obj]
