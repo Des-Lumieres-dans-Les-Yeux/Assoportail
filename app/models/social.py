@@ -330,5 +330,20 @@ class SocialPublishLog(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : meta
 
     post: Mapped[SocialPost] = relationship("SocialPost", back_populates="publish_logs")
 
+    @property
+    def post_url(self) -> str | None:
+        """URL publique du post publié, ou None si non dérivable.
+
+        Couvre l'historique en lecture seule : les lignes LinkedIn publiées
+        avant le renseignement de ``remote_url`` gardent leur URN dans
+        ``remote_id`` — l'URL publique se construit depuis (aucune migration).
+        """
+        if self.remote_url:
+            return self.remote_url
+        remote_id = self.remote_id or ""
+        if self.platform == SocialPlatform.LINKEDIN.value and remote_id.startswith("urn:li:"):
+            return f"https://www.linkedin.com/feed/update/{remote_id}"
+        return None
+
     def __repr__(self) -> str:
         return f"<SocialPublishLog {self.platform} status={self.status}>"

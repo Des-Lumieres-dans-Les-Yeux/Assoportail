@@ -377,7 +377,8 @@ class LinkedinPublishStub:
     Route par URL : initializeUpload → 200 avec uploadUrl/image URN unique
     par appel ; PUT uploadUrl → 201 ; POST /rest/posts → 201 (ou
     ``posts_status``/``posts_body`` pour simuler une erreur) et capture le
-    payload JSON + les headers reçus.
+    payload JSON + les headers reçus. ``strip_restli_id`` retire l'en-tête
+    ``x-restli-id`` d'une réponse 2xx (cas « en-tête absent en succès »).
     """
 
     calls: list[tuple[str, str]] = dataclasses.field(default_factory=list)
@@ -386,6 +387,7 @@ class LinkedinPublishStub:
     posts_status: int = 201
     posts_body: str = ""
     upload_seq: int = 0
+    strip_restli_id: bool = False
 
 
 @pytest.fixture
@@ -412,7 +414,10 @@ def linkedin_publish_api(monkeypatch: pytest.MonkeyPatch) -> LinkedinPublishStub
         if url == "https://api.linkedin.com/rest/posts":
             stub.post_payload = kwargs.get("json")
             stub.post_headers = kwargs.get("headers")
-            headers = {"x-restli-id": "urn:li:ugcPost:TEST"} if stub.posts_status < 400 else {}
+            if stub.posts_status >= 400 or stub.strip_restli_id:
+                headers: dict[str, str] = {}
+            else:
+                headers = {"x-restli-id": "urn:li:ugcPost:TEST"}
             return httpx.Response(
                 stub.posts_status,
                 text=stub.posts_body,
@@ -578,3 +583,39 @@ class TestLinkedinPublishPayload:
         message = str(excinfo.value)
         assert "422" in message
         assert "at least 2 images" in message
+
+
+# ---------------------------------------------------------------------------
+# §1 — remote_url construit depuis l'URN x-restli-id (spec 2026-12-18)
+# ---------------------------------------------------------------------------
+
+
+class TestLinkedinPublishRemoteUrl:
+    """remote_url renseigné depuis l'en-tête x-restli-id ; vide sinon."""
+
+    def test_remote_url_built_from_restli_id_urn(
+        self,
+        app: Flask,
+        bureau_user: UserInfo,
+        linkedin_publish_api: LinkedinPublishStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """En-tête x-restli-id présent → URL publique construite depuis l'URN."""
+        post_id = _seed_linkedin_publish(app, bureau_user, images=0)
+        result = _run_publish_linkedin(app, post_id, monkeypatch)
+        assert result["remote_id"] == "urn:li:ugcPost:TEST"
+        assert result["remote_url"] == "https://www.linkedin.com/feed/update/urn:li:ugcPost:TEST"
+
+    def test_missing_restli_id_header_keeps_remote_url_empty(
+        self,
+        app: Flask,
+        bureau_user: UserInfo,
+        linkedin_publish_api: LinkedinPublishStub,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """En-tête absent en succès → remote_url reste vide, remote_id inchangé."""
+        linkedin_publish_api.strip_restli_id = True
+        post_id = _seed_linkedin_publish(app, bureau_user, images=0)
+        result = _run_publish_linkedin(app, post_id, monkeypatch)
+        assert result["remote_url"] == ""
+        assert result["remote_id"] == ""

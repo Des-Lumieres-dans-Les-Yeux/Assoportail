@@ -190,8 +190,8 @@
         <span class="badge bg-light text-dark border">{{ log.platform }}</span>
         {% if log.status == 'success' %}
         <span class="badge bg-success ms-1">OK</span>
-        {% if log.remote_url %}
-        <a href="{{ log.remote_url }}" target="_blank" class="ms-1 small">Voir</a>
+        {% if log.post_url %}
+        <a href="{{ log.post_url }}" target="_blank" class="ms-1 small">Voir</a>
         {% endif %}
         {% elif log.status == 'failed' %}
         <span class="badge bg-danger ms-1">Échoué</span>

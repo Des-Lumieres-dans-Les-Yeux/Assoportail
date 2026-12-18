@@ -797,7 +797,8 @@ def _publish_linkedin(post_id: int) -> dict:
     post_urn = r.headers.get("x-restli-id", "")
     return {
         "remote_id": post_urn,
-        "remote_url": "",  # LinkedIn doesn't return a direct URL
+        # URL publique dérivée de l'URN (feed/update : ugcPost comme share).
+        "remote_url": f"https://www.linkedin.com/feed/update/{post_urn}" if post_urn else "",
     }
 
 
