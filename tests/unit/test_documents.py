@@ -204,6 +204,8 @@ class TestDocumentGallery:
         assert response.data[:3] == b"\xff\xd8\xff"  # JPEG magic in response
 
     def test_bureau_can_delete_document(self, app: Flask, bureau_client: FlaskClient) -> None:
+        # Soft delete (spec 2026-12-20-corbeille-contenu R2): the row survives
+        # with deleted_at/deleted_by_id set; the file is kept until purge.
         _upload(bureau_client, _PDF_MAGIC, "delete_me.pdf", "other")
         with app.app_context():
             doc = _db.session.execute(
@@ -212,7 +214,10 @@ class TestDocumentGallery:
             doc_id = doc.id
         bureau_client.post(f"/documents/{doc_id}/delete")
         with app.app_context():
-            assert _db.session.get(Document, doc_id) is None
+            doc = _db.session.get(Document, doc_id)
+            assert doc is not None
+            assert doc.deleted_at is not None
+            assert doc.deleted_by_id is not None
 
 
 # ---------------------------------------------------------------------------

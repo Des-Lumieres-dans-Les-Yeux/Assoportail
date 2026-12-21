@@ -10,7 +10,17 @@ import re
 import secrets
 from datetime import UTC, date, datetime
 
-from flask import Response, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import (
+    Response,
+    abort,
+    current_app,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_login import current_user
 from sqlalchemy.orm import selectinload
 from werkzeug.utils import secure_filename
@@ -958,6 +968,7 @@ def guestbook(center_id: int):
         .where(
             CenterFeedback.center_id == center_id,
             CenterFeedback.is_published.is_(True),
+            CenterFeedback.deleted_at.is_(None),
         )
         .order_by(CenterFeedback.published_at.desc())
     ).all()
@@ -2057,7 +2068,11 @@ def global_guestbook():
     Uses an outer join so that center-less entries (left via a machine QR during
     an event) are included too.
     """
-    stmt = db.select(CenterFeedback).outerjoin(CenterFeedback.center)
+    stmt = (
+        db.select(CenterFeedback)
+        .outerjoin(CenterFeedback.center)
+        .where(CenterFeedback.deleted_at.is_(None))
+    )
 
     if not current_user.is_bureau:
         stmt = stmt.where(CenterFeedback.is_published.is_(True))
@@ -2100,11 +2115,14 @@ def unpublish_feedback_global(fb_id: int):
 @bp.route("/feedbacks/<int:fb_id>/delete", methods=["POST"])
 @bureau_required
 def delete_feedback(fb_id: int):
-    """Delete a feedback entry directly."""
+    """Move a feedback entry to the trash (soft delete — restored or purged)."""
     fb = db.session.get(CenterFeedback, fb_id)
-    if fb is None:
+    if fb is None or fb.deleted_at is not None:
         abort(404)
-    db.session.delete(fb)
+    fb.deleted_at = datetime.now(UTC)
+    fb.deleted_by_id = current_user.id
     db.session.commit()
-    flash("Témoignage supprimé.", "success")
+    # Navbar effect flag (spec 2026-12-20-corbeille-contenu R2) — no visible
+    # success flash (MD-6).
+    session["trash_bump"] = fb.submitted_by
     return redirect(request.referrer or url_for("centers.global_guestbook"))

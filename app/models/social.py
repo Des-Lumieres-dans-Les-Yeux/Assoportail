@@ -148,8 +148,13 @@ class SocialPost(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass 
     )
 
     created_by: Mapped[User | None] = relationship("User", foreign_keys=[created_by_id])
+    # Trashed images are hidden from every read surface (detail, publish,
+    # featured) but kept in the table until purge; a hard-deleted post still
+    # cascades to them through the DB-level ON DELETE CASCADE on post_id.
     images: Mapped[list[SocialPostImage]] = relationship(
         "SocialPostImage",
+        primaryjoin="and_(SocialPostImage.post_id == SocialPost.id, "
+        "SocialPostImage.deleted_at.is_(None))",
         back_populates="post",
         order_by="SocialPostImage.position",
         cascade="all, delete-orphan",
@@ -198,6 +203,8 @@ class SocialPostImage(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metac
         position: Display order.
         is_featured: True if this is the WordPress featured image.
         crop_data: JSON dict mapping platform to crop coordinates.
+        deleted_at: Soft-delete timestamp (UTC); None while the image is live.
+        deleted_by_id: FK to the User who moved the image to the trash (nullable).
     """
 
     __tablename__ = "social_post_images"
@@ -225,9 +232,16 @@ class SocialPostImage(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metac
         nullable=False,
         default=lambda: datetime.now(UTC),
     )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    deleted_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
     post: Mapped[SocialPost] = relationship("SocialPost", back_populates="images")
     document: Mapped[Document | None] = relationship("Document", foreign_keys=[document_id])
+    deleted_by: Mapped[User | None] = relationship("User", foreign_keys=[deleted_by_id])
     processed_images: Mapped[list[SocialPostProcessedImage]] = relationship(
         "SocialPostProcessedImage",
         back_populates="source_image",

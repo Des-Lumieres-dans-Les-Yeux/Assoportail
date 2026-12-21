@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 from typing import TypedDict, cast
 from urllib.parse import quote
 
-from flask import abort, current_app, flash, redirect, render_template, request, url_for
+from flask import abort, current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user
 from sqlalchemy.orm import selectinload
 from werkzeug.utils import secure_filename
@@ -146,7 +146,7 @@ def detail(post_id: int):
 
         gallery_photos = db.session.scalars(
             db.select(Document)
-            .where(Document.type == DocumentType.PHOTO.value)
+            .where(Document.type == DocumentType.PHOTO.value, Document.deleted_at.is_(None))
             .order_by(Document.uploaded_at.desc())
             .limit(50)
         ).all()
@@ -252,9 +252,14 @@ def upload_image(post_id: int):
 
     max_images = current_app.config.get("SOCIAL_MAX_IMAGES_PER_POST", 10)
     max_image_bytes = 10 * 1024 * 1024
+    # Trashed images do not consume the per-post limit (they are invisible to
+    # the user until restored or purged).
     existing_count = (
         db.session.scalar(
-            db.select(db.func.count(SocialPostImage.id)).where(SocialPostImage.post_id == post_id)
+            db.select(db.func.count(SocialPostImage.id)).where(
+                SocialPostImage.post_id == post_id,
+                SocialPostImage.deleted_at.is_(None),
+            )
         )
         or 0
     )
@@ -338,13 +343,16 @@ def pick_gallery_image(post_id: int):
         return redirect(url_for("social.detail", post_id=post_id))
 
     doc = db.session.get(Document, doc_id)
-    if doc is None or doc.type != DocumentType.PHOTO.value:
+    if doc is None or doc.deleted_at is not None or doc.type != DocumentType.PHOTO.value:
         flash("Document introuvable ou n'est pas une photo.", "danger")
         return redirect(url_for("social.detail", post_id=post_id))
 
     existing_count = (
         db.session.scalar(
-            db.select(db.func.count(SocialPostImage.id)).where(SocialPostImage.post_id == post_id)
+            db.select(db.func.count(SocialPostImage.id)).where(
+                SocialPostImage.post_id == post_id,
+                SocialPostImage.deleted_at.is_(None),
+            )
         )
         or 0
     )
@@ -376,7 +384,7 @@ def gallery_picker():
 
     photos = db.session.scalars(
         db.select(Document)
-        .where(Document.type == DocumentType.PHOTO.value)
+        .where(Document.type == DocumentType.PHOTO.value, Document.deleted_at.is_(None))
         .order_by(Document.uploaded_at.desc())
         .limit(50)
     ).all()
@@ -396,7 +404,7 @@ def serve_image(img_id: int):
     from flask import send_from_directory
 
     img = db.session.get(SocialPostImage, img_id)
-    if img is None:
+    if img is None or img.deleted_at is not None:
         abort(404)
 
     if img.document_id:
@@ -429,13 +437,16 @@ def set_featured(post_id: int, img_id: int):
 @bp.route("/<int:post_id>/images/<int:img_id>/delete", methods=["POST"])
 @permission_required(UserPermission.SOCIAL)
 def delete_image(post_id: int, img_id: int):
-    """Remove an image from the post."""
+    """Move an image to the trash (soft delete — file kept until purge)."""
     img = db.session.get(SocialPostImage, img_id)
-    if img is None or img.post_id != post_id:
+    if img is None or img.post_id != post_id or img.deleted_at is not None:
         abort(404)
-    db.session.delete(img)
+    img.deleted_at = datetime.now(UTC)
+    img.deleted_by_id = current_user.id
     db.session.commit()
-    flash("Image retirée.", "success")
+    # Navbar effect flag (spec 2026-12-20-corbeille-contenu R2) — no visible
+    # success flash (MD-6).
+    session["trash_bump"] = img.original_filename
     return redirect(url_for("social.detail", post_id=post_id))
 
 

@@ -539,6 +539,7 @@ def _register_blueprints(app: Flask) -> None:
     from app.blueprints.social import bp as social_bp
     from app.blueprints.tasks import bp as tasks_bp
     from app.blueprints.tombola import bp as tombola_bp
+    from app.blueprints.trash import bp as trash_bp
     from app.blueprints.treasury import bp as treasury_bp
     from app.blueprints.vitrine import bp as vitrine_bp
 
@@ -562,6 +563,7 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(polls_bp)
     app.register_blueprint(push_bp)
     app.register_blueprint(tombola_bp)
+    app.register_blueprint(trash_bp)
     app.register_blueprint(vitrine_bp)
 
 

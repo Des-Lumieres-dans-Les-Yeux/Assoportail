@@ -375,9 +375,9 @@
     {% endif %}
   </div>
   <div class="card-body">
-    {% if tombola.documents %}
+    {% if media %}
     <div class="row g-2">
-      {% for doc in tombola.documents %}
+      {% for doc in media %}
       <div class="col-6 col-sm-4 col-md-3 position-relative">
         {% if doc.mime_type.startswith('image/') %}
         <a href="{{ url_for('documents.download', document_id=doc.id) }}" target="_blank">

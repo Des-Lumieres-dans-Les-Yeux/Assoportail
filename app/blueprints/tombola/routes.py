@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from flask import abort, current_app, flash, redirect, render_template, request, url_for
+from flask import abort, current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user
 from sqlalchemy import func
 from werkzeug.utils import secure_filename
@@ -107,6 +107,9 @@ def detail(tombola_id: int):
     ticket_count = len(tickets)
     numbered_count = sum(1 for t in tickets if t.ticket_number is not None)
 
+    # Trashed media are hidden here (R3); they stay linked until purge.
+    media = [d for d in tombola.documents if d.deleted_at is None]
+
     return render_template(
         "tombola/detail.html",
         tombola=tombola,
@@ -115,6 +118,7 @@ def detail(tombola_id: int):
         tickets=tickets,
         ticket_count=ticket_count,
         numbered_count=numbered_count,
+        media=media,
     )
 
 
@@ -517,40 +521,33 @@ def upload_media(tombola_id: int):
 @bp.route("/<int:tombola_id>/media/<int:doc_id>/delete", methods=["POST"])
 @bureau_required
 def delete_media(tombola_id: int, doc_id: int):
+    """Move a tombola media document to the trash (soft delete).
+
+    The ``tombola_documents`` link and the files (disk + Drive) are kept
+    until the purge task; the gallery excludes trashed documents (R3).
+    """
     if db.session.get(Tombola, tombola_id) is None:
         abort(404)
     doc = db.session.get(Document, doc_id) or abort(404)
 
-    # Verify the document is actually linked to this tombola before deleting anything.
-    result = db.session.execute(
-        tombola_documents.delete().where(
+    # Verify the document is actually linked to this tombola before touching
+    # anything — prevents cross-resource deletion.
+    linked = db.session.execute(
+        db.select(tombola_documents.c.document_id).where(
             tombola_documents.c.tombola_id == tombola_id,
             tombola_documents.c.document_id == doc_id,
         )
-    )
-    # MD-3 : DELETE renvoie bien un CursorResult (attribut rowcount à
-    # l'exécution) ; les stubs SQLAlchemy élargissent vers Result.
-    if result.rowcount == 0:  # ty: ignore[missing-attribute]
-        abort(404)  # doc_id not linked to this tombola — prevent cross-resource deletion
+    ).first()
+    if linked is None:
+        abort(404)  # doc_id not linked to this tombola
 
-    # Capture path info before deleting the row.
-    upload_folder = os.path.realpath(current_app.config["UPLOAD_FOLDER"])
-    path = os.path.join(upload_folder, doc.subdir, doc.stored_filename)
-    real_path = os.path.realpath(path)
-
-    # Commit DB deletion before removing the file so a commit failure never
-    # leaves a missing file behind a live Document row.
-    db.session.delete(doc)
+    doc.deleted_at = datetime.now(UTC)
+    doc.deleted_by_id = current_user.id
     db.session.commit()
 
-    # Best-effort file removal after successful commit.
-    if real_path.startswith(upload_folder + os.sep) and os.path.isfile(real_path):
-        try:
-            os.remove(real_path)
-        except OSError as exc:
-            logger.warning("Could not remove tombola media file %s: %s", real_path, exc)
-
-    flash("Média supprimé.", "success")
+    # Navbar effect flag (spec 2026-12-20-corbeille-contenu R2) — no visible
+    # success flash (MD-6).
+    session["trash_bump"] = doc.original_filename
     return redirect(url_for("tombola.detail", tombola_id=tombola_id))
 
 

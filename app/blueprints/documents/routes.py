@@ -4,7 +4,7 @@ import logging
 import mimetypes
 import os
 import re
-from datetime import date
+from datetime import UTC, date, datetime
 
 from flask import (
     Response,
@@ -15,6 +15,7 @@ from flask import (
     render_template,
     request,
     send_file,
+    session,
     url_for,
 )
 from flask_login import current_user, login_required
@@ -87,6 +88,7 @@ def gallery():
     type_filter = request.args.get("type", "")
     stmt = (
         db.select(Document)
+        .where(Document.deleted_at.is_(None))
         .options(db.orm.selectinload(Document.uploaded_by))
         .order_by(Document.uploaded_at.desc())
     )
@@ -415,7 +417,7 @@ def upload_gallery_media():
 def download(document_id: int):
     """Serve a document file to authenticated users."""
     doc = db.session.get(Document, document_id)
-    if doc is None:
+    if doc is None or doc.deleted_at is not None:
         abort(404)
     if not doc.can_be_viewed_by(current_user):
         abort(403)
@@ -458,35 +460,18 @@ def download(document_id: int):
 @bp.route("/<int:document_id>/delete", methods=["POST"])
 @bureau_required
 def delete(document_id: int):
-    """Delete a document record and its file from disk."""
+    """Move a document to the trash (soft delete — files kept until purge)."""
     doc = db.session.get(Document, document_id)
-    if doc is None:
+    if doc is None or doc.deleted_at is not None:
         abort(404)
 
-    drive_file_id = doc.drive_file_id
-    stored_filename = doc.stored_filename
-    subdir = doc.subdir
-    original_name = doc.original_filename
-
-    db.session.delete(doc)
+    doc.deleted_at = datetime.now(UTC)
+    doc.deleted_by_id = current_user.id
     db.session.commit()
 
-    # Delete from Drive if stored there
-    if drive_file_id:
-        try:
-            from app.services.drive import DriveService
-
-            DriveService.from_db().delete_file(drive_file_id)
-        except Exception as exc:
-            logger.warning("Could not delete Drive file %s: %s", drive_file_id, exc)
-    else:
-        file_path = os.path.join(current_app.config["UPLOAD_FOLDER"], subdir, stored_filename)
-        real_path = os.path.realpath(file_path)
-        upload_folder = os.path.realpath(current_app.config["UPLOAD_FOLDER"])
-        if real_path.startswith(upload_folder + os.sep) and os.path.isfile(file_path):
-            os.remove(file_path)
-
-    flash(f"Document « {original_name} » supprimé.", "success")
+    # Navbar effect flag (spec 2026-12-20-corbeille-contenu R2): consumed by
+    # the trash icon on the next page render — no visible success flash (MD-6).
+    session["trash_bump"] = doc.original_filename
     return redirect(url_for("documents.gallery"))
 
 

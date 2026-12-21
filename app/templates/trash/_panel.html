@@ -1,0 +1,40 @@
+{# Content trash panel — soft-deleted documents, social images and guestbook
+   entries (spec 2026-12-20-corbeille-contenu R5). Rendered by the restore
+   route on HTMX submissions; included by the navbar dropdown (next run).
+   Context: ``panel`` — an app.services.trash.TrashPanel. No inline JS:
+   restore buttons use hx-post (CSRF header added globally by app.js). #}
+<div>
+  {% if panel.count == 0 %}
+  <p class="small text-muted text-center mb-0 px-3 py-2">La corbeille est vide.</p>
+  {% else %}
+  <div class="list-group list-group-flush">
+    {% for heading, items in panel.sections %}
+    <div class="list-group-item px-3 py-2">
+      <div class="small text-uppercase fw-semibold text-secondary mb-1">{{ heading }}</div>
+      {% for item in items %}
+      <div class="d-flex align-items-center gap-2 py-1">
+        <div class="flex-grow-1" style="min-width: 0;">
+          <div class="text-truncate small" title="{{ item.label }}">
+            {{ item.label }}{% if item.context %} <span class="text-muted">· {{ item.context }}</span>{% endif %}
+          </div>
+          <div class="small text-muted">
+            Supprimé par {{ item.deleted_by or "un membre" }} · {{ item.deleted_at.strftime("%d/%m/%Y %H:%M") }}
+          </div>
+        </div>
+        <button type="button"
+                hx-post="{{ url_for('trash.restore', kind=item.kind, item_id=item.item_id) }}"
+                class="btn btn-sm btn-outline-secondary py-0 px-1"
+                title="Restaurer"
+                aria-label="Restaurer {{ item.label }}">
+          <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+        </button>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  <div class="px-3 py-2 small text-muted border-top">
+    Conservés 30 jours puis supprimés définitivement.
+  </div>
+  {% endif %}
+</div>

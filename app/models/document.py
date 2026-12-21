@@ -120,6 +120,8 @@ class Document(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FS
         uploaded_by_id: FK to the User who uploaded the file.
         uploaded_at: Upload timestamp (UTC).
         description: Optional description.
+        deleted_at: Soft-delete timestamp (UTC); None while the document is live.
+        deleted_by_id: FK to the User who moved the document to the trash (nullable).
     """
 
     __tablename__ = "documents"
@@ -140,8 +142,15 @@ class Document(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metaclass FS
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     drive_file_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     drive_web_link: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    deleted_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
     uploaded_by: Mapped[User | None] = relationship("User", foreign_keys=[uploaded_by_id])
+    deleted_by: Mapped[User | None] = relationship("User", foreign_keys=[deleted_by_id])
 
     @property
     def subdir(self) -> str:

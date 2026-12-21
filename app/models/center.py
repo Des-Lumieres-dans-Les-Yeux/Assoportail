@@ -203,6 +203,8 @@ class CenterFeedback(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metacl
         is_published: Whether this entry appears in the public guestbook.
         published_by_id: FK to the bureau User who approved it (nullable).
         published_at: When it was published (nullable).
+        deleted_at: Soft-delete timestamp (UTC); None while the entry is live.
+        deleted_by_id: FK to the bureau User who moved it to the trash (nullable).
     """
 
     __tablename__ = "center_feedbacks"
@@ -226,10 +228,17 @@ class CenterFeedback(db.Model):  # ty: ignore[unsupported-base]  # MD-5 : metacl
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    deleted_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
     center: Mapped[Center | None] = relationship("Center", back_populates="feedbacks")
     machine: Mapped[Machine | None] = relationship("Machine", foreign_keys=[machine_id])
     published_by: Mapped[User | None] = relationship("User", foreign_keys=[published_by_id])
+    deleted_by: Mapped[User | None] = relationship("User", foreign_keys=[deleted_by_id])
     documents: Mapped[list[Document]] = relationship(
         "Document", secondary="center_feedback_documents"
     )

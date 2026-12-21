@@ -7,6 +7,7 @@ Tasks are defined in sub-modules and auto-discovered.
 import os
 
 from celery import Celery
+from celery.schedules import crontab
 
 
 def make_celery() -> Celery:
@@ -35,6 +36,7 @@ def make_celery() -> Celery:
             "app.tasks.notifications",
             "app.tasks.reminders",
             "app.tasks.social",
+            "app.tasks.trash",
         ],
     )
 
@@ -83,6 +85,12 @@ def make_celery() -> Celery:
         "sync-helloasso-memberships": {
             "task": "tasks.sync_helloasso",
             "schedule": 1800.0,  # every 30 minutes (spec 2026-12-09 §5 P2)
+        },
+        "purge-trash": {
+            # spec 2026-12-20-corbeille-contenu R6 / MD-3: daily ~04:00.
+            # crontab (not a float interval) is required to hit the hour.
+            "task": "tasks.purge_trash",
+            "schedule": crontab(hour=4, minute=0),
         },
     }
     celery_app.conf.timezone = "UTC"
