@@ -25,7 +25,9 @@ def find_audit() -> Path:
         if cand.exists():
             return cand
         p = p.parent
-    pytest.skip("opencode/commands/audit.md introuvable (repo harnessed sans opencode/)")
+    pytest.skip(
+        "opencode/commands/audit.md introuvable (repo harnessed sans opencode/)"
+    )
 
 
 def frontmatter(text: str) -> dict:

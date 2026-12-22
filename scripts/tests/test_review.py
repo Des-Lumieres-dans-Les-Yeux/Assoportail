@@ -32,7 +32,9 @@ REVIEW = SCRIPTS / "review.py"
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, check=False
+    )
 
 
 def run_review(cwd, *args):
@@ -84,7 +86,10 @@ def test_marker_stale_after_commit_refuses(repo):
     git(repo, "add", "b.txt")
     res = run_review(repo, "check")
     assert res.returncode == 2
-    assert "stale" in (res.stderr + res.stdout).lower() or "plus ancien" in res.stderr + res.stdout
+    assert (
+        "stale" in (res.stderr + res.stdout).lower()
+        or "plus ancien" in res.stderr + res.stdout
+    )
 
 
 def test_unseen_staged_file_refuses_and_is_listed(repo):
