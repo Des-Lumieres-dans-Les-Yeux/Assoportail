@@ -7,6 +7,11 @@ requires-python = ">=3.13"
 [tool.ruff]
 target-version = "py313"
 line-length = 100
+# Fichiers gérés par le harnais (~/harness, installés par init.sh) : formatés
+# aux standards du harnais (88 col), hors périmètre lint/format de ce dépôt
+# (line-length 100). Le --force-exclude fourni par les hooks ruff-pre-commit
+# applique cette exclusion aux fichiers passés explicitement par pre-commit.
+extend-exclude = ["scripts/review.py", "scripts/check_commits.py", "scripts/tests"]
 
 [tool.ruff.lint]
 select = [
