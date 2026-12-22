@@ -4,7 +4,7 @@
 # bruyamment) + venv du checkout principal. Exécuté par verify_clean
 # dans un worktree propre : le code vient du worktree, les dépendances
 # du venv du checkout principal.
-envfile="$HOME/.hermes/cache/scratch/asso-conv-verify-env"
+envfile="$HOME/.assoportail-test-env"
 if [ -f "$envfile" ]; then
   set -a
   . "$envfile"
