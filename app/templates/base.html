@@ -167,6 +167,30 @@
           </ul>
 
           <ul class="navbar-nav ms-auto mb-2 mb-lg-0" role="list">
+            {% if current_user.is_bureau and trash_panel %}
+            <li class="nav-item dropdown">
+              {% with panel = trash_panel %}
+              <a class="nav-link position-relative" href="#" role="button" data-bs-toggle="dropdown"
+                aria-haspopup="true" aria-expanded="false"
+                aria-label="Corbeille ({{ trash_panel.count }} éléments)" title="Corbeille">
+                <i class="bi bi-trash{% if trash_bump %} trash-pop{% endif %}" aria-hidden="true"></i>
+                {% include "trash/_badge.html" %}
+              </a>
+              {% if trash_bump %}
+              <div class="visually-hidden" aria-live="polite">« {{ trash_bump }} » déplacé vers la corbeille.</div>
+              {% endif %}
+              <div class="dropdown-menu dropdown-menu-end shadow trash-dropdown">
+                {% if trash_panel.count %}
+                <div class="px-3 pt-2">
+                  <input class="form-control form-control-sm trash-filter" type="text"
+                    placeholder="Filtrer…" aria-label="Filtrer les éléments de la corbeille">
+                </div>
+                {% endif %}
+                {% include "trash/_panel.html" %}
+              </div>
+              {% endwith %}
+            </li>
+            {% endif %}
             <li class="nav-item">
               <a class="nav-link {% if request.endpoint == 'members.profile' %}active" aria-current="page{% endif %}"
                 href="{{ url_for('members.profile') }}">

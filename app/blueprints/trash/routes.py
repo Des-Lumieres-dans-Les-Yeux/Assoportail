@@ -8,7 +8,17 @@ success flash on restore (MD-6) — errors flash visibly (MD-5).
 
 from __future__ import annotations
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import (
+    abort,
+    flash,
+    has_request_context,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from flask_login import current_user
 
 from app.blueprints.trash import bp
 from app.decorators import bureau_required
@@ -24,6 +34,28 @@ _KIND_MODELS = {
     KIND_SOCIAL: SocialPostImage,
     KIND_FEEDBACK: CenterFeedback,
 }
+
+
+@bp.app_context_processor
+def _navbar_trash_context() -> dict[str, object]:
+    """Feed the navbar trash dropdown on every rendered page.
+
+    ``trash_bump`` (set by the soft-delete routes) is consumed here so the
+    one-shot pop animation and the sr-only announcement render exactly once
+    on the first page load after a delete, and never replay (R11). The panel
+    is computed for bureau users only, the sole audience of the trash (MD-2).
+
+    Returns:
+        Template context with ``trash_bump`` (name of the trashed item or
+        None) and ``trash_panel`` (a :class:`app.services.trash.TrashPanel`
+        for bureau users, None otherwise). Empty outside a request context.
+    """
+    if not has_request_context():
+        return {}
+    bump = session.pop("trash_bump", None)
+    if not current_user.is_authenticated or not current_user.is_bureau:
+        return {"trash_bump": bump, "trash_panel": None}
+    return {"trash_bump": bump, "trash_panel": get_trash_panel()}
 
 
 @bp.route("/restore/<string:kind>/<int:item_id>", methods=["POST"])
@@ -50,7 +82,7 @@ def restore(kind: str, item_id: int):
 
 
 def _restore_response():
-    """Panel partial for HTMX submissions, redirect otherwise."""
+    """Panel + out-of-band badge for HTMX submissions, redirect otherwise."""
     if "HX-Request" in request.headers:
-        return render_template("trash/_panel.html", panel=get_trash_panel())
+        return render_template("trash/_restore.html", panel=get_trash_panel())
     return redirect(request.referrer or url_for("dashboard.index"))

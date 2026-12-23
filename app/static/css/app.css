@@ -216,3 +216,54 @@ main section h2 {
   border: 0;
   display: block;
 }
+
+/* --------------------------------------------------------------------------
+   Trash navbar dropdown + one-shot pop (spec 2026-12-20-corbeille-contenu)
+   -------------------------------------------------------------------------- */
+
+.trash-dropdown {
+  min-width: min(520px, calc(100vw - 1.5rem));
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+/* R11: the pop class is rendered once (the server flag is consumed at render
+   time), so the animation never replays on later page loads. */
+@keyframes trash-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.3);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* The badge carries Bootstrap's translate-middle; keep it during the pop. */
+@keyframes trash-pop-badge {
+  0% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  40% {
+    transform: translate(-50%, -50%) scale(1.35);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.trash-pop {
+  animation: trash-pop 350ms ease-out;
+}
+
+.badge.trash-pop {
+  animation-name: trash-pop-badge;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trash-pop {
+    animation: none;
+  }
+}

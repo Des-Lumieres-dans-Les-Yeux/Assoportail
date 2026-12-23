@@ -585,3 +585,23 @@ document.addEventListener('DOMContentLoaded', function () {
     render();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Trash dropdown: client-side filter (spec 2026-12-20-corbeille-contenu R4)
+// ---------------------------------------------------------------------------
+document.addEventListener("input", function (evt) {
+  const input = evt.target;
+  if (!input.classList || !input.classList.contains("trash-filter")) return;
+  const menu = input.closest(".dropdown-menu");
+  if (!menu) return;
+  const needle = input.value.trim().toLowerCase();
+  menu.querySelectorAll("[data-trash-section]").forEach(function (section) {
+    let visible = 0;
+    section.querySelectorAll("[data-trash-item]").forEach(function (row) {
+      const match = needle === "" || row.textContent.toLowerCase().includes(needle);
+      row.classList.toggle("d-none", !match);
+      if (match) visible += 1;
+    });
+    section.classList.toggle("d-none", visible === 0);
+  });
+});

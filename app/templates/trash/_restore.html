@@ -1,0 +1,5 @@
+{# HTMX restore response: refreshed panel + out-of-band badge decrement (R5).
+   The badge carries hx-swap-oob so htmx updates the live navbar counter
+   without reloading the page (no success flash, MD-6). #}
+{% include "trash/_panel.html" %}
+{% with oob = true %}{% include "trash/_badge.html" %}{% endwith %}

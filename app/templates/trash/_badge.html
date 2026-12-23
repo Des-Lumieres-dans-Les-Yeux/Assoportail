@@ -1,0 +1,7 @@
+{# Trash counter badge, shared by the navbar dropdown and the HTMX restore
+   out-of-band swap (spec 2026-12-20-corbeille-contenu R5/R11).
+   Context: ``panel`` (app.services.trash.TrashPanel); ``oob`` (truthy) marks
+   the markup swapped into the live navbar counter after a restore. #}
+<span id="trash-badge"
+  class="badge rounded-pill bg-light text-dark position-absolute top-0 start-100 translate-middle{% if trash_bump %} trash-pop{% endif %}{% if panel.count == 0 %} d-none{% endif %}"
+  {%- if oob %} hx-swap-oob="true"{% endif %}>{{ panel.count }}</span>

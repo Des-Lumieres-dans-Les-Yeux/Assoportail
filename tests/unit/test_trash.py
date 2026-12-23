@@ -1,12 +1,14 @@
-"""Trash bin (soft delete) — backend tests for spec 2026-12-20-corbeille-contenu.
+"""Trash bin (soft delete): tests for spec 2026-12-20-corbeille-contenu.
 
 Covers R2 (soft delete on the 4 routes, files kept, no success flash,
 ``trash_bump`` session flag), R3 (listings exclude trashed items), R5
 (restore route + panel helpers/partial), R6 (purge task registration and
-effect), R7 (post → images cascade, including trashed images).
+effect), R7 (post → images cascade, including trashed images), and R4/R11
+(navbar trash rendering: badge, aria, one-shot pop, dropdown panel).
 """
 
 import os
+import re
 import shutil
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -49,6 +51,12 @@ def _write_file(app: Flask, subdir: str, stored: str, data: bytes = _PDF_MAGIC) 
     with open(path, "wb") as fh:
         fh.write(data)
     return path
+
+
+def _main_html(html: str) -> str:
+    """The ``<main>`` region only: the navbar trash dropdown lists trashed
+    item names by design (R4), so listing tests must not scan the whole page."""
+    return html[html.index("<main") : html.index("</main>")]
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +210,7 @@ class TestSoftDeleteRoutes:
             assert doc.deleted_by_id == bureau_user.id
             path = os.path.join(app.config["UPLOAD_FOLDER"], doc.subdir, doc.stored_filename)
             assert os.path.isfile(path), "file must be kept until purge"
+        # The flag must be read before any page render: R11 consumes it there.
         with bureau_client.session_transaction() as sess:
             assert sess.get("trash_bump") == "rapport.pdf"
 
@@ -240,10 +249,11 @@ class TestSoftDeleteRoutes:
             assert link is not None, "junction row kept until purge"
             path = os.path.join(app.config["UPLOAD_FOLDER"], doc.subdir, doc.stored_filename)
             assert os.path.isfile(path), "file must be kept until purge"
-        resp2 = bureau_client.post(f"/tombola/{tid}/media/{doc_id}/delete", follow_redirects=True)
-        assert "Média supprimé" not in resp2.get_data(as_text=True)
+        # The flag must be read before any page render: R11 consumes it there.
         with bureau_client.session_transaction() as sess:
             assert sess.get("trash_bump") == "tombola_photo.jpg"
+        resp2 = bureau_client.post(f"/tombola/{tid}/media/{doc_id}/delete", follow_redirects=True)
+        assert "Média supprimé" not in resp2.get_data(as_text=True)
 
     def test_tombola_media_delete_unlinked_document_404(
         self, app: Flask, bureau_client: FlaskClient, bureau_user: UserInfo
@@ -271,12 +281,13 @@ class TestSoftDeleteRoutes:
                 app.config["UPLOAD_FOLDER"], "social", "originals", img.stored_filename
             )
             assert os.path.isfile(path), "file must be kept until purge"
+        # The flag must be read before any page render: R11 consumes it there.
+        with bureau_client.session_transaction() as sess:
+            assert sess.get("trash_bump") == "post_photo.jpg"
         resp2 = bureau_client.post(
             f"/social/{post_id}/images/{img_id}/delete", follow_redirects=True
         )
         assert "Image retirée" not in resp2.get_data(as_text=True)
-        with bureau_client.session_transaction() as sess:
-            assert sess.get("trash_bump") == "post_photo.jpg"
 
     def test_feedback_delete_is_soft(
         self, app: Flask, bureau_client: FlaskClient, bureau_user: UserInfo
@@ -290,10 +301,11 @@ class TestSoftDeleteRoutes:
             assert fb is not None
             assert fb.deleted_at is not None
             assert fb.deleted_by_id == bureau_user.id
-        resp2 = bureau_client.post(f"/centers/feedbacks/{fb_id}/delete", follow_redirects=True)
-        assert "Témoignage supprimé" not in resp2.get_data(as_text=True)
+        # The flag must be read before any page render: R11 consumes it there.
         with bureau_client.session_transaction() as sess:
             assert sess.get("trash_bump") == "Jean Test"
+        resp2 = bureau_client.post(f"/centers/feedbacks/{fb_id}/delete", follow_redirects=True)
+        assert "Témoignage supprimé" not in resp2.get_data(as_text=True)
 
     def test_social_image_delete_permission_unchanged(
         self,
@@ -328,7 +340,7 @@ class TestListingsExcludeTrashed:
     ) -> None:
         _make_document(app, original="keep_me.pdf")
         _make_document(app, original="toss_me.pdf", deleted_at=_old())
-        html = bureau_client.get("/documents/").get_data(as_text=True)
+        html = _main_html(bureau_client.get("/documents/").get_data(as_text=True))
         assert "keep_me.pdf" in html
         assert "toss_me.pdf" not in html
 
@@ -357,7 +369,7 @@ class TestListingsExcludeTrashed:
         )
         _link_tombola_document(app, tid, keep_id)
         _link_tombola_document(app, tid, toss_id)
-        html = bureau_client.get(f"/tombola/{tid}").get_data(as_text=True)
+        html = _main_html(bureau_client.get(f"/tombola/{tid}").get_data(as_text=True))
         assert "visible.jpg" in html
         assert "cache.jpg" not in html
 
@@ -367,7 +379,7 @@ class TestListingsExcludeTrashed:
         post_id = _make_social_post(app, bureau_user.id)
         _make_social_image(app, post_id, original="keep_img.jpg")
         _make_social_image(app, post_id, original="toss_img.jpg", deleted_at=_old())
-        html = bureau_client.get(f"/social/{post_id}").get_data(as_text=True)
+        html = _main_html(bureau_client.get(f"/social/{post_id}").get_data(as_text=True))
         assert "keep_img.jpg" in html
         assert "toss_img.jpg" not in html
 
@@ -726,3 +738,102 @@ class TestPostImageCascade:
             remaining_processed = _db.session.scalars(_db.select(SocialPostProcessedImage)).all()
         assert remaining_images == []
         assert remaining_processed == []
+
+
+# ---------------------------------------------------------------------------
+# R4/R11: navbar trash rendering (badge, aria, one-shot pop, dropdown)
+# ---------------------------------------------------------------------------
+
+
+def _badge_span(html: str) -> str:
+    """Extract the rendered trash badge element (``id="trash-badge"``)."""
+    match = re.search(r'<span id="trash-badge".*?</span>', html, re.DOTALL)
+    assert match is not None, "the navbar must render the trash badge"
+    return match.group(0)
+
+
+class TestNavbarTrash:
+    def test_icon_and_badge_visible_for_bureau(
+        self, app: Flask, bureau_client: FlaskClient
+    ) -> None:
+        """R9: bi-trash icon before the profile link, badge counts the items."""
+        _make_document(app, original="compte_a.pdf", deleted_at=_old())
+        _make_feedback(app, submitted_by="Compte B", deleted_at=_old())
+        resp = bureau_client.get("/")
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        assert "bi-trash" in html
+        assert html.index("bi-trash") < html.index("bi-person-circle")
+        assert 'aria-label="Corbeille (2 éléments)"' in html
+        badge = _badge_span(html)
+        assert "d-none" not in badge
+        assert ">2</span>" in badge
+
+    def test_badge_hidden_when_trash_empty(self, bureau_client: FlaskClient) -> None:
+        """R9: badge masked at 0, the dropdown shows the empty state."""
+        html = bureau_client.get("/").get_data(as_text=True)
+        assert 'aria-label="Corbeille (0 éléments)"' in html
+        assert "d-none" in _badge_span(html)
+        assert "La corbeille est vide." in html
+
+    def test_icon_hidden_for_non_bureau(self, auth_client: FlaskClient) -> None:
+        """R9: the trash is bureau-only (MD-2), invisible for a member."""
+        html = auth_client.get("/").get_data(as_text=True)
+        assert "bi-trash" not in html
+        assert "trash-badge" not in html
+        assert "Corbeille (" not in html
+
+    def test_bump_flag_pops_once_then_consumed(
+        self, app: Flask, bureau_client: FlaskClient
+    ) -> None:
+        """R11: pop class + sr-only announcement on the first render after a
+        delete, never replayed on the next render (flag consumed at render)."""
+        doc_id = _make_document(app, original="pop_me.pdf")
+        bureau_client.post(f"/documents/{doc_id}/delete")
+        html = bureau_client.get("/").get_data(as_text=True)
+        assert re.search(r'class="bi bi-trash[^"]*trash-pop', html), "the icon must pop"
+        assert "trash-pop" in _badge_span(html), "the badge pops with the icon"
+        assert 'aria-live="polite"' in html
+        assert "« pop_me.pdf » déplacé vers la corbeille." in html
+        html2 = bureau_client.get("/").get_data(as_text=True)
+        assert "trash-pop" not in html2, "the pop must not replay"
+        assert "déplacé vers la corbeille" not in html2
+
+    def test_dropdown_renders_sections_and_restore(
+        self, app: Flask, bureau_client: FlaskClient, bureau_user: UserInfo
+    ) -> None:
+        """R4: the dropdown carries the panel partial (sections, restore
+        button, retention note) plus the client-side filter."""
+        tid = _make_tombola(app, bureau_user.id, name="Hiver 2026")
+        doc_id = _make_document(
+            app, original="affiche.pdf", deleted_at=_old(), deleted_by_id=bureau_user.id
+        )
+        _link_tombola_document(app, tid, doc_id)
+        post_id = _make_social_post(app, bureau_user.id)
+        _make_social_image(app, post_id, original="social_x.jpg", deleted_at=_old())
+        _make_feedback(app, submitted_by="Témoin X", deleted_at=_old())
+        html = bureau_client.get("/").get_data(as_text=True)
+        assert 'data-bs-toggle="dropdown"' in html
+        assert 'id="trash-panel"' in html
+        for heading in ("Documents", "Social", "Témoignages"):
+            assert f'text-secondary mb-1">{heading}</div>' in html
+        assert "Tombola Hiver 2026" in html
+        assert "Supprimé par" in html
+        assert "bi-arrow-counterclockwise" in html
+        assert 'aria-label="Restaurer affiche.pdf"' in html
+        assert "Conservés 30 jours puis supprimés définitivement." in html
+        assert "trash-filter" in html
+
+    def test_restore_swaps_badge_out_of_band(self, app: Flask, bureau_client: FlaskClient) -> None:
+        """R5/R11: an HTMX restore decrements the badge via out-of-band swap."""
+        doc_a = _make_document(app, original="a.pdf", deleted_at=_old())
+        _make_document(app, original="b.pdf", deleted_at=_old())
+        resp = bureau_client.post(
+            f"/trash/restore/document/{doc_a}", headers={"HX-Request": "true"}
+        )
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        assert 'hx-swap-oob="true"' in html
+        badge = _badge_span(html)
+        assert "d-none" not in badge
+        assert ">1</span>" in badge
